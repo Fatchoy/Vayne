@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import re
 import sys
@@ -416,6 +417,11 @@ def cmd_status(_args):
     out(f"lastRun : {state.get('lastRun')}")
     out(f"pacing  : {json.dumps(cfg.get('pacing') or {}, ensure_ascii=False)}")
     out(f"daily   : {json.dumps(state.get('daily') or {}, ensure_ascii=False)}  backlog={bool(state.get('backlog'))}")
+    pending_n = len([h for h in handles if h not in state['blocked']])
+    cap = int((cfg.get('pacing') or {}).get('daily_cap', 200))
+    if pending_n > 0 and cap > 0:
+        days = math.ceil(pending_n / cap)
+        out(f"estimate: daily cap {cap}/day -> about {days} day(s) to clear {pending_n} pending")
     return 0
 
 

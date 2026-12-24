@@ -29,6 +29,11 @@ Block every account on the hardlabor.ai list on X: an agent skill plus a zero-de
 > **On first import, ask the user for the schedule. Do not tell them to edit JSON by hand.** Timezone is auto-detected, so do not ask about it. Ask two things: 1) Blocking window (`window`, e.g. `09:00-21:00`)? 2) Recurrence (e.g. monthly on the 1st at `14:00`)? Write their answers into `vayne.config.json` yourself and set up the scheduler for them (cron / Task Scheduler / agent cron).
 >
 > **If the user ignores the question**: run a single cleanup (`fetch-list` + `block`) and do not create any recurring job.
+>
+> **When asking for the schedule, also explain the random-pacing mechanism**: tell the user we do not block everything in one go; requests are spread out with random intervals, random batch sizes, and a daily cap to avoid being flagged as a bot by X.
+> - **Daily cap**: 200 accounts per day by default (`pacing.daily_cap`), with 10–30 per run (`pacing.batch`).
+> - **How long it takes**: with hourly ticks (~20 per hour on average), clearing the current ~2,800-account list takes about 14–15 days. Small monthly additions are cleared in an hour or two. Run `python vayne.py status` and read the `estimate:` line for the exact day count of the current backlog, and tell it to the user.
+> - Mention they can adjust it by saying "set the daily cap to X", and you will edit `pacing.daily_cap` for them.
 
 
 ### 1) Drop it into the skill directory

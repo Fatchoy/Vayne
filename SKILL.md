@@ -15,6 +15,12 @@ Before running on a fresh install, **ask the user** (never tell them to edit JSO
 
 Take their answers, write them into `vayne.config.json` yourself (`window`, `recurrence`; leave `timezone` as `auto` or omit it), and register the scheduler for them (OS cron / Task Scheduler, or your agent's scheduler).
 
+**When asking about the schedule, also explain the random-pacing mechanism to the user (required):**
+- **Why**: we do not block everything at once. Requests use random intervals (2–8s between calls, 30–180s rests every 10–25 blocks), random batch sizes, and a daily cap, so X does not flag the account as a bot.
+- **Daily cap & batch**: 200 accounts per day by default (`pacing.daily_cap`); 10–30 per run (`pacing.batch`).
+- **Estimated duration**: at hourly ticks (~20 per hour average), clearing the full ~2,800-account list takes **about 14–15 days**. Small monthly additions clear within an hour or two. Run `python vayne.py status` and quote the `estimate:` line for the exact day estimate.
+- Tell the user they can change it by simply saying "set daily cap to X", and you edit `pacing.daily_cap` for them.
+
 **If the user ignores the question or does not answer**: do only a one-off cleanup (`fetch-list` + `block`). **Do not create a recurring job.**
 
 ## Quick start (for the agent)
