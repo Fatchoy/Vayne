@@ -41,7 +41,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 DEFAULT_BEARER = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
 
 DEFAULTS = {
-    "timezone": "Asia/Shanghai",              # IANA name, or "UTC+08:00" if tzdata is missing
+    "timezone": "auto",                       # "auto" = match system local timezone; or set an IANA name / "UTC+08:00"
     "window": ["00:00", "23:59"],              # 清除时段: only block inside this local-time window (can cross midnight)
     "recurrence": {"every": "month", "day": 1, "at": "14:00"},  # 循环时段
     "list_url": LIST_URL,
@@ -111,7 +111,50 @@ def load_list():
 
 # ------------------------------------------------------------------ time helpers
 
+WINDOWS_TZ_TO_IANA = {
+    "China Standard Time": "Asia/Shanghai", "Taipei Standard Time": "Asia/Taipei",
+    "Hong Kong Standard Time": "Asia/Hong_Kong", "Singapore Standard Time": "Asia/Singapore",
+    "Japan Standard Time": "Asia/Tokyo", "Korea Standard Time": "Asia/Seoul",
+    "Eastern Standard Time": "America/New_York", "Central Standard Time": "America/Chicago",
+    "Mountain Standard Time": "America/Denver", "Pacific Standard Time": "America/Los_Angeles",
+    "GMT Standard Time": "Europe/London", "W. Europe Standard Time": "Europe/Berlin",
+    "Central Europe Standard Time": "Europe/Paris", "Romance Standard Time": "Europe/Paris",
+    "AUS Eastern Standard Time": "Australia/Sydney",
+}
+
+
+def local_tz():
+    """Auto-detect the machine's local timezone as a tzinfo."""
+    import subprocess
+    try:
+        link = Path("/etc/localtime").resolve()
+        m = str(link).split("zoneinfo/")[-1]
+        if m and m != str(link):
+            try:
+                from zoneinfo import ZoneInfo
+                return ZoneInfo(m)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(["tzutil", "/g"], capture_output=True, text=True, timeout=5)
+        win_name = (r.stdout or "").strip()
+        iana = WINDOWS_TZ_TO_IANA.get(win_name)
+        if iana:
+            try:
+                from zoneinfo import ZoneInfo
+                return ZoneInfo(iana)
+            except Exception:
+                pass
+    except Exception:
+        pass
+    return datetime.now().astimezone().tzinfo
+
+
 def get_tz(name):
+    if not name or name == "auto":
+        return local_tz()
     try:
         from zoneinfo import ZoneInfo
         return ZoneInfo(name)
@@ -277,7 +320,7 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
         out("NO_NEW")
         return 0
 
-    tz = get_tz(cfg.get("timezone", "UTC"))
+    tz = get_tz(cfg.get("timezone", "auto"))
     today = datetime.now(tz).strftime("%Y-%m-%d")
     daily = state.get("daily") or {}
     if daily.get("date") != today:
@@ -359,11 +402,11 @@ def cmd_status(_args):
     cfg = load_config()
     state = load_state()
     handles = load_list()
-    tz = get_tz(cfg.get("timezone", "UTC"))
+    tz = get_tz(cfg.get("timezone", "auto"))
     now = datetime.now(tz)
     rec = cfg.get("recurrence") or {}
     out(f"config : {CONFIG_PATH}")
-    out(f"timezone: {cfg.get('timezone')}  now {now.strftime('%Y-%m-%d %H:%M')}")
+    out(f"timezone: {cfg.get('timezone', 'auto')} -> {getattr(now.tzinfo, 'key', str(now.tzinfo))}  now {now.strftime('%Y-%m-%d %H:%M')}")
     out(f"window  : {cfg.get('window')}  in_window={in_window(now, cfg.get('window'))}")
     out(f"recurrence: {json.dumps(rec, ensure_ascii=False)}  next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')}")
     out(f"cookie  : {'yes' if cfg.get('cookie') else 'NO - set it with `vayne.py set-cookie` or `vayne.py login`'}")
@@ -407,7 +450,7 @@ def cmd_block(args):
 def cmd_run(_args):
     cfg = load_config()
     state = load_state()
-    tz = get_tz(cfg.get("timezone", "UTC"))
+    tz = get_tz(cfg.get("timezone", "auto"))
     now = datetime.now(tz)
     rec = cfg.get("recurrence") or {}
 
@@ -425,7 +468,7 @@ def cmd_run(_args):
     backlog = bool(state.get("backlog"))
 
     if not due_cycle and not backlog:
-        out(f"NOT_DUE next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')} ({cfg.get('timezone')})")
+        out(f"NOT_DUE next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')} ({cfg.get('timezone', 'auto')})")
         return 0
     if not in_window(now, cfg.get("window")):
         out(f"DUE but outside window {cfg.get('window')} - skip for now")

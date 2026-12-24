@@ -21,12 +21,12 @@ Block every account on the hardlabor.ai list on X: an agent skill plus a zero-de
 - Fetches the full list from <https://hardlabor.ai/list> (2808 X accounts)
 - Blocks them one by one on **your own logged-in X account**
 - Keeps a local ledger `vayne.state.json`, so re-runs only handle **new** accounts
-- Timezone, the **blocking window** (`window`) and the **recurrence** (`recurrence`) are all set by the user in `vayne.config.json`
+- Timezone is auto-detected from the user's machine; the **blocking window** (`window`) and **recurrence** (`recurrence`) are set by the user
 - Pure Python 3.9+ standard library — **no ego-lite, no Playwright required** (Playwright is only used by the optional `vayne.py login`)
 
 ## How an agent uses it
 
-> **On first import, ask the user for the schedule. Do not tell them to edit JSON by hand.** Ask three things: 1) Timezone? 2) Blocking window (`window`, e.g. `09:00-21:00`)? 3) Recurrence (e.g. monthly on the 1st at `14:00`)? Write their answers into `vayne.config.json` yourself and set up the scheduler for them (cron / Task Scheduler / agent cron).
+> **On first import, ask the user for the schedule. Do not tell them to edit JSON by hand.** Timezone is auto-detected, so do not ask about it. Ask two things: 1) Blocking window (`window`, e.g. `09:00-21:00`)? 2) Recurrence (e.g. monthly on the 1st at `14:00`)? Write their answers into `vayne.config.json` yourself and set up the scheduler for them (cron / Task Scheduler / agent cron).
 >
 > **If the user ignores the question**: run a single cleanup (`fetch-list` + `block`) and do not create any recurring job.
 
@@ -88,7 +88,7 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 
 | key | meaning | example |
 |---|---|---|
-| `timezone` | IANA timezone | `Asia/Shanghai`, `America/New_York`; on Windows without tzdata run `pip install tzdata`, or write `UTC+08:00` |
+| `timezone` | timezone, defaults to `auto` (matches the user's local machine timezone) | override with `Asia/Shanghai`, `America/New_York`, or `UTC+08:00` |
 | `window` | **blocking window**: only act inside this local-time window; may cross midnight | `["09:00", "21:00"]` or `["22:00", "06:00"]` |
 | `recurrence` | **recurrence**: how often and at what time | `{"every":"month","day":1,"at":"14:00"}` · `{"every":"week","weekday":0,"at":"09:00"}` (0=Monday) · `{"every":"day","at":"03:00"}` |
 | `list_url` | list URL | default `https://hardlabor.ai/list` |
@@ -149,7 +149,7 @@ Tick your scheduler hourly and let `vayne.py run` take one small bite at a time.
 
 - **Will it block twice?** No — handles in `blocked` are skipped.
 - **Who sees my cookie?** It stays in your local `vayne.config.json`, which is in `.gitignore`.
-- **Windows can't find the timezone?** `pip install tzdata`, or write `timezone` as `UTC+08:00`.
+- **Need to override the timezone?** By default `timezone: "auto"` uses your system local timezone. Only set an explicit name like `Asia/Shanghai` or `UTC+08:00` if you want a different one.
 - **Rate limited?** The script waits for the reset; you can also lower the `pacing` numbers.
 
 ## Also worth a look: hardlabor.ai

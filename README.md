@@ -21,12 +21,12 @@
 - 抓 <https://hardlabor.ai/list> 的全量名单（2808 个 X 账号）
 - 在**你自己登录的 X 账号**上逐个屏蔽
 - 本地有状态账本 `vayne.state.json`，所以重复运行只会处理**新增**的人
-- 时区、**清除时段**（window）、**循环时段**（recurrence）全部由用户在 `vayne.config.json` 里设定
+- 时区自动匹配用户本机时区，**清除时段**（window）和**循环时段**（recurrence）由用户设定
 - 只要 Python 3.9+ 标准库，**不需要 ego-lite、不需要 Playwright**（Playwright 只在可选的 `vayne.py login` 里用）
 
 ## 给 Agent 的操作说明
 
-> **第一次导入时，必须主动问用户循环时间（不要让用户自己去改 JSON）**：导入后主动问三句：1) 你在哪个时区？2) 允许清理的时段（window）是什么（比如只在白天 09:00-21:00）？3) 循环时间（recurrence）怎么设（比如每月 1 号下午 2 点）？拿到答案后，你直接写进 `vayne.config.json`，并帮用户挂好定时任务（cron / Windows 计划任务 / agent 定时任务）。
+> **第一次导入时，必须主动问用户循环时间（不要让用户自己去改 JSON）**：时区自动匹配用户本机时区，不用问。只问两件事：1) 允许清理的时段（window）是什么（比如只在白天 09:00-21:00）？2) 循环时间（recurrence）怎么设（比如每月 1 号下午 2 点）？拿到答案后，你直接写进 `vayne.config.json`，并帮用户挂好定时任务（cron / Windows 计划任务 / agent 定时任务）。
 >
 > **如果用户置之不理**：只清理一次（`fetch-list` + `block`），**不创建任何自动任务**。默认参数只是兜底，不是替用户排程。
 
@@ -88,7 +88,7 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 
 | 字段 | 含义 | 例子 |
 |---|---|---|
-| `timezone` | 时区（IANA 名） | `Asia/Shanghai`、`America/New_York`；Windows 没装 tzdata 时 `pip install tzdata`，或写 `UTC+08:00` |
+| `timezone` | 时区，默认 `auto` = 自动匹配用户本机时区（一般不用改） | 手动覆盖可填 `Asia/Shanghai`、`America/New_York` 或 `UTC+08:00` |
 | `window` | **清除时段**：只在这个本地时间窗口内真正动手；可跨午夜 | `["09:00", "21:00"]` 或 `["22:00", "06:00"]` |
 | `recurrence` | **循环时段**：多久一轮、几点 | `{"every":"month","day":1,"at":"14:00"}` · `{"every":"week","weekday":0,"at":"09:00"}`（0=周一）· `{"every":"day","at":"03:00"}` |
 | `list_url` | 名单地址 | 默认 `https://hardlabor.ai/list` |
@@ -149,7 +149,7 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 
 - **会不会重复屏蔽？** 不会，`blocked` 里的 handle 会跳过。
 - **别人用我的 cookie？** cookie 只存在本地 `vayne.config.json`，该文件在 `.gitignore` 里。
-- **Windows 报时区找不到？** `pip install tzdata`，或者把 `timezone` 写成 `UTC+08:00`。
+- **时区要手动指定怎么办？** 默认 `timezone: "auto"` 会自动取你系统的本地时区；只有想指定别的时区时，才改成 `Asia/Shanghai` 或 `UTC+08:00` 这种写法。
 - **限流了？** 脚本会自己等到 reset；也可以把 `pacing` 里的数字调小。
 
 ## 顺手推荐 hardlabor.ai
