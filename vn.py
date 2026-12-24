@@ -1,0 +1,477 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""VN — block every account on the hardlabor.ai list on X (Twitter).
+
+Pure standard library (Python 3.9+). No browser, no third-party packages
+needed for blocking. Optional: `pip install playwright` only for `vn.py login`.
+
+Commands
+  python vn.py status                 show config + list/state summary + next due
+  python vn.py init                   write vn.config.json from defaults
+  python vn.py fetch-list             download the list to vn.list.json
+  python vn.py block [--limit N] [--dry-run]   block pending handles now
+  python vn.py run                    scheduled entry: check timezone/window/recurrence, then block
+  python vn.py login                  optional Playwright helper to capture X cookies
+  python vn.py set-cookie "<string>"  save a copied x.com cookie header into vn.config.json
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG_PATH = HERE / "vn.config.json"
+STATE_PATH = HERE / "vn.state.json"
+LIST_PATH = HERE / "vn.list.json"
+
+LIST_URL = "https://hardlabor.ai/list"
+BLOCK_URL = "https://x.com/i/api/1.1/blocks/create.json"
+UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+# Public bearer token embedded in X's web client JS (same for everyone, not a secret).
+DEFAULT_BEARER = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
+
+DEFAULTS = {
+    "timezone": "Asia/Shanghai",              # IANA name, or "UTC+08:00" if tzdata is missing
+    "window": ["00:00", "23:59"],              # 清除时段: only block inside this local-time window (can cross midnight)
+    "recurrence": {"every": "month", "day": 1, "at": "14:00"},  # 循环时段
+    "list_url": LIST_URL,
+    "cookie": "",                              # x.com cookie header: auth_token=...; ct0=...
+    "bearer": DEFAULT_BEARER,
+    "throttle_ms": 350,
+    "max_rate_wait_s": 960,
+}
+
+
+def out(*a):
+    try:
+        print(*a)
+    except UnicodeEncodeError:
+        print(*a, file=sys.stderr)
+
+
+# ------------------------------------------------------------------ config / state
+
+def load_config():
+    cfg = dict(DEFAULTS)
+    if CONFIG_PATH.exists():
+        try:
+            user = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            cfg.update(user)
+        except Exception as e:
+            out(f"!! cannot parse {CONFIG_PATH}: {e}")
+    return cfg
+
+
+def save_config(cfg):
+    CONFIG_PATH.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def load_state():
+    if STATE_PATH.exists():
+        try:
+            s = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+            s.setdefault("blocked", {})
+            s.setdefault("failed", {})
+            s.setdefault("lastRun", None)
+            return s
+        except Exception as e:
+            out(f"!! cannot parse {STATE_PATH}: {e}")
+    return {"blocked": {}, "failed": {}, "lastRun": None}
+
+
+def save_state(state):
+    STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def load_list():
+    if LIST_PATH.exists():
+        try:
+            d = json.loads(LIST_PATH.read_text(encoding="utf-8"))
+            return d.get("handles") or []
+        except Exception:
+            pass
+    return []
+
+
+# ------------------------------------------------------------------ time helpers
+
+def get_tz(name):
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(name)
+    except Exception:
+        m = re.match(r"^(?:UTC)?\s*([+-])(\d{1,2})(?::?(\d{2}))?$", (name or "").strip())
+        if m:
+            sign = 1 if m.group(1) == "+" else -1
+            return timezone(sign * timedelta(hours=int(m.group(2)), minutes=int(m.group(3) or 0)))
+        return timezone.utc
+
+
+def parse_hhmm(s):
+    h, m = (s or "00:00").split(":")
+    return int(h), int(m)
+
+
+def in_window(now_local, window):
+    """window = ["HH:MM","HH:MM"]; may cross midnight (e.g. 22:00 -> 06:00)."""
+    if not window:
+        return True
+    start = now_local.replace(hour=parse_hhmm(window[0])[0], minute=parse_hhmm(window[0])[1], second=0, microsecond=0)
+    end = now_local.replace(hour=parse_hhmm(window[1])[0], minute=parse_hhmm(window[1])[1], second=0, microsecond=0)
+    if start <= end:
+        return start <= now_local <= end
+    return now_local >= start or now_local <= end
+
+
+def last_occurrence(now_local, rec):
+    every = (rec or {}).get("every", "month")
+    at = (rec or {}).get("at", "00:00")
+    h, m = parse_hhmm(at)
+
+    def at_time(d):
+        return d.replace(hour=h, minute=m, second=0, microsecond=0)
+
+    if every == "day":
+        occ = at_time(now_local)
+        return occ if occ <= now_local else occ - timedelta(days=1)
+
+    if every == "week":
+        wd = int(rec.get("weekday", 0))  # 0 = Monday ... 6 = Sunday
+        occ = at_time(now_local) - timedelta(days=(now_local.weekday() - wd) % 7)
+        return occ if occ <= now_local else occ - timedelta(days=7)
+
+    # month
+    day = max(1, min(28, int(rec.get("day", 1))))
+    occ = at_time(now_local).replace(day=day)
+    if occ > now_local:
+        first = now_local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        prev = first - timedelta(days=1)
+        occ = at_time(prev).replace(day=min(day, 28))
+    return occ
+
+
+def next_occurrence(now_local, rec):
+    every = (rec or {}).get("every", "month")
+    at = (rec or {}).get("at", "00:00")
+    h, m = parse_hhmm(at)
+    occ = last_occurrence(now_local, rec)
+    if every == "day":
+        nxt = occ + timedelta(days=1)
+    elif every == "week":
+        nxt = occ + timedelta(days=7)
+    else:
+        y, mo = occ.year, occ.month + 1
+        if mo > 12:
+            y, mo = y + 1, 1
+        nxt = occ.replace(year=y, month=mo, day=min(28, int(rec.get("day", 1))))
+    return nxt.replace(hour=h, minute=m, second=0, microsecond=0)
+
+
+# ------------------------------------------------------------------ HTTP
+
+def http_get_text(url, tries=5, timeout=60):
+    last = None
+    for i in range(tries):
+        try:
+            req = urllib.request.Request(url, headers={"user-agent": UA, "accept-language": "en"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read().decode("utf-8", "replace")
+        except Exception as e:
+            last = e
+            time.sleep(1.5 + i * 2)
+    raise last
+
+
+def fetch_list(list_url):
+    handles, seen = [], set()
+    page = 1
+    while page <= 200:
+        sep = "&" if "?" in list_url else "?"
+        html = http_get_text(f"{list_url}{sep}page={page}")
+        hs = []
+        for m in re.finditer(r'href="/a/([A-Za-z0-9_]+)"', html):
+            h = m.group(1)
+            if h not in hs:
+                hs.append(h)
+        if not hs:
+            break
+        for h in hs:
+            if h not in seen:
+                seen.add(h)
+                handles.append(h)
+        if len(hs) < 100:
+            break
+        page += 1
+        time.sleep(0.3)
+    return handles
+
+
+def extract_ct0(cookie):
+    m = re.search(r"(?:^|;\s*)ct0=([^;]+)", cookie or "")
+    return m.group(1) if m else ""
+
+
+def x_block(handle, cookie, ct0, bearer, timeout=30):
+    body = urllib.parse.urlencode({"screen_name": handle}).encode()
+    headers = {
+        "authorization": "Bearer " + bearer,
+        "x-csrf-token": ct0,
+        "x-twitter-auth-type": "OAuth2Session",
+        "x-twitter-active-user": "yes",
+        "x-twitter-client-language": "en",
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": cookie,
+        "user-agent": UA,
+        "referer": "https://x.com/",
+        "origin": "https://x.com",
+    }
+    req = urllib.request.Request(BLOCK_URL, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read().decode("utf-8", "replace"), {k.lower(): v for k, v in r.headers.items()}
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode("utf-8", "replace"), {k.lower(): v for k, v in e.headers.items()}
+    except Exception as e:
+        return -1, str(e), {}
+
+
+# ------------------------------------------------------------------ blocking
+
+def block_pending(cfg, state, handles, limit=None, dry_run=False):
+    cookie = (cfg.get("cookie") or "").strip()
+    ct0 = extract_ct0(cookie)
+    if not cookie or not ct0 or "auth_token=" not in cookie:
+        out("!! missing X cookies. Put your x.com cookie header into vn.config.json (key: cookie),")
+        out("   or run `python vn.py set-cookie \"<cookie header>\"` / `python vn.py login`.")
+        return 2
+
+    bearer = cfg.get("bearer") or DEFAULT_BEARER
+    throttle = max(0, int(cfg.get("throttle_ms", 350))) / 1000.0
+    max_wait = int(cfg.get("max_rate_wait_s", 960))
+
+    blocked = state["blocked"]
+    failed = state["failed"]
+    pending = [h for h in handles if h not in blocked]
+    if limit:
+        pending = pending[:limit]
+    if not pending:
+        out("NO_NEW")
+        return 0
+
+    out(f"pending {len(pending)}")
+    ok = fail = waits = 0
+
+    for i, h in enumerate(pending, 1):
+        status, body, hdr = 0, "", {}
+        for attempt in range(4):
+            status, body, hdr = x_block(h, cookie, ct0, bearer)
+            if status == 200:
+                break
+            remaining = int(hdr.get("x-rate-limit-remaining", "999") or 999)
+            reset = int(hdr.get("x-rate-limit-reset", "0") or 0)
+            if status == 429 or remaining <= 0:
+                wait = max(5, min(reset - time.time() + 5, max_wait)) if reset else 60
+                waits += 1
+                out(f"rate limit, waiting {int(wait)}s ...")
+                time.sleep(wait)
+                continue
+            if '"code":160' in body or "already" in body.lower():
+                status = 200
+            break
+
+        if status == 200:
+            if dry_run:
+                out(f"[dry-run] would block {h}")
+            else:
+                blocked[h] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                failed.pop(h, None)
+            ok += 1
+        else:
+            failed[h] = {"status": status, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                         "body": (body or "")[:160]}
+            fail += 1
+            if fail <= 5:
+                out(f"FAIL {h} {status} {body[:100]}")
+
+        if i % 25 == 0:
+            if not dry_run:
+                save_state(state)
+            out(f"progress {i}/{len(pending)} ok {ok} fail {fail} waits {waits}")
+        time.sleep(throttle)
+
+    if not dry_run:
+        save_state(state)
+    out(f"DONE {json.dumps({'pending': len(pending), 'ok': ok, 'fail': fail, 'rateWaits': waits, 'totalBlocked': len(blocked)})}")
+    return 0
+
+
+# ------------------------------------------------------------------ commands
+
+def cmd_status(_args):
+    cfg = load_config()
+    state = load_state()
+    handles = load_list()
+    tz = get_tz(cfg.get("timezone", "UTC"))
+    now = datetime.now(tz)
+    rec = cfg.get("recurrence") or {}
+    out(f"config : {CONFIG_PATH}")
+    out(f"timezone: {cfg.get('timezone')}  now {now.strftime('%Y-%m-%d %H:%M')}")
+    out(f"window  : {cfg.get('window')}  in_window={in_window(now, cfg.get('window'))}")
+    out(f"recurrence: {json.dumps(rec, ensure_ascii=False)}  next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')}")
+    out(f"cookie  : {'yes' if cfg.get('cookie') else 'NO - set it with `vn.py set-cookie` or `vn.py login`'}")
+    out(f"list    : {len(handles)} handles" + ("" if handles else " (run `vn.py fetch-list` first)"))
+    out(f"blocked : {len(state['blocked'])}   failed: {len(state['failed'])}")
+    out(f"pending : {len([h for h in handles if h not in state['blocked']])}")
+    out(f"lastRun : {state.get('lastRun')}")
+    return 0
+
+
+def cmd_init(_args):
+    if CONFIG_PATH.exists():
+        out(f"exists: {CONFIG_PATH}")
+        return 0
+    save_config(dict(DEFAULTS))
+    out(f"wrote {CONFIG_PATH}")
+    return 0
+
+
+def cmd_fetch_list(_args):
+    cfg = load_config()
+    handles = fetch_list(cfg.get("list_url") or LIST_URL)
+    LIST_PATH.write_text(json.dumps({"fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                      "count": len(handles), "handles": handles}, ensure_ascii=False), encoding="utf-8")
+    out(f"fetched {len(handles)} handles -> {LIST_PATH}")
+    return 0
+
+
+def cmd_block(args):
+    cfg = load_config()
+    state = load_state()
+    handles = load_list()
+    if not handles:
+        out("list is empty - run `python vn.py fetch-list` first")
+        return 1
+    return block_pending(cfg, state, handles, limit=args.limit, dry_run=args.dry_run)
+
+
+def cmd_run(_args):
+    cfg = load_config()
+    state = load_state()
+    tz = get_tz(cfg.get("timezone", "UTC"))
+    now = datetime.now(tz)
+    rec = cfg.get("recurrence") or {}
+
+    last_raw = state.get("lastRun")
+    last = None
+    if last_raw:
+        try:
+            last = datetime.fromisoformat(last_raw.replace("Z", "+00:00"))
+        except Exception:
+            last = None
+
+    occ = last_occurrence(now, rec)
+    occ_utc = occ.astimezone(timezone.utc)
+    due = last is None or last < occ_utc
+
+    if not due:
+        out(f"NOT_DUE next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')} ({cfg.get('timezone')})")
+        return 0
+    if not in_window(now, cfg.get("window")):
+        out(f"DUE but outside window {cfg.get('window')} - skip for now")
+        return 0
+
+    handles = load_list()
+    if not handles:
+        handles = fetch_list(cfg.get("list_url") or LIST_URL)
+        LIST_PATH.write_text(json.dumps({"fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                          "count": len(handles), "handles": handles}, ensure_ascii=False), encoding="utf-8")
+    rc = block_pending(cfg, state, handles)
+    if rc == 0:
+        state["lastRun"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        save_state(state)
+    return rc
+
+
+def cmd_set_cookie(args):
+    cookie = (args.cookie or "").strip().strip('"').strip("'")
+    if cookie.lower().startswith("cookie:"):
+        cookie = cookie.split(":", 1)[1].strip()
+    if "auth_token=" not in cookie or "ct0=" not in cookie:
+        out("!! that string does not contain both auth_token= and ct0= — copy the full `cookie` request header from x.com")
+        return 1
+    cfg = load_config()
+    cfg["cookie"] = cookie
+    save_config(cfg)
+    out(f"cookie saved (auth_token ...{cookie.split('auth_token=')[1].split(';')[0][-4:]})")
+    return 0
+
+
+def cmd_login(_args):
+    try:
+        from playwright.sync_api import sync_playwright
+    except Exception:
+        out("playwright is not installed. Either:")
+        out("  1) pip install playwright && playwright install chromium   then run `python vn.py login` again, or")
+        out("  2) copy your x.com cookie header (DevTools -> Network -> any x.com request -> Request Headers -> cookie)")
+        out("     and run: python vn.py set-cookie \"<paste>\"")
+        return 1
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=False)
+        ctx = browser.new_context()
+        page = ctx.new_page()
+        page.goto("https://x.com/home")
+        out("Log in to X in the opened browser window, then come back and press Enter.")
+        try:
+            input()
+        except EOFError:
+            pass
+        cookies = ctx.cookies("https://x.com")
+        d = {c["name"]: c["value"] for c in cookies}
+        auth, ct0 = d.get("auth_token"), d.get("ct0")
+        browser.close()
+    if not auth or not ct0:
+        out("!! login not completed (auth_token / ct0 missing)")
+        return 1
+    cfg = load_config()
+    cfg["cookie"] = f"auth_token={auth}; ct0={ct0}"
+    save_config(cfg)
+    out("cookie saved to vn.config.json")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="vn", description="VN — block the hardlabor list on X")
+    sub = ap.add_subparsers(dest="cmd")
+
+    sub.add_parser("status")
+    sub.add_parser("init")
+    sub.add_parser("fetch-list")
+    p_block = sub.add_parser("block")
+    p_block.add_argument("--limit", type=int, default=None)
+    p_block.add_argument("--dry-run", action="store_true")
+    sub.add_parser("run")
+    sub.add_parser("login")
+    p_sc = sub.add_parser("set-cookie")
+    p_sc.add_argument("cookie")
+
+    args = ap.parse_args()
+    fn = {"status": cmd_status, "init": cmd_init, "fetch-list": cmd_fetch_list,
+          "block": cmd_block, "run": cmd_run, "login": cmd_login,
+          "set-cookie": cmd_set_cookie}.get(args.cmd)
+    if not fn:
+        ap.print_help()
+        return 0
+    return fn(args) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

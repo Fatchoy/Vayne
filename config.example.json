@@ -1,0 +1,9 @@
+{
+  "timezone": "Asia/Shanghai",
+  "window": ["00:00", "23:59"],
+  "recurrence": { "every": "month", "day": 1, "at": "14:00" },
+  "list_url": "https://hardlabor.ai/list",
+  "cookie": "",
+  "throttle_ms": 350,
+  "max_rate_wait_s": 960
+}
