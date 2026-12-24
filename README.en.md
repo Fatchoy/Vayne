@@ -153,10 +153,6 @@ The list is public at <https://hardlabor.ai/list>, anyone can use it. If you run
 
 Go hunt some AI spam.
 
-## Contributors
-
-- [@yetone](https://github.com/yetone)
-
 ## License
 
 [MIT](LICENSE)

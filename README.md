@@ -153,10 +153,6 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 
 一起猎杀 AI spam。
 
-## 贡献者
-
-- [@yetone](https://github.com/yetone)
-
 ## License
 
 [MIT](LICENSE)
