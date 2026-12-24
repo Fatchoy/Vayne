@@ -36,12 +36,15 @@ LIST_PATH = HERE / "vayne.list.json"
 
 LIST_URL = "https://hardlabor.ai/list"
 BLOCK_URL = "https://x.com/i/api/1.1/blocks/create.json"
+MUTE_URL = "https://x.com/i/api/1.1/mutes/users/create.json"
+MODES = ("block", "mute")  # block = 屏蔽(拉黑); mute = 隐藏(静音)
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 # Public bearer token embedded in X's web client JS (same for everyone, not a secret).
 DEFAULT_BEARER = "AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA"
 
 DEFAULTS = {
+    "mode": "block",                           # block = 屏蔽（拉黑）; mute = 隐藏（静音，只收起帖子，对方不知道）
     "timezone": "auto",                       # "auto" = match system local timezone; or set an IANA name / "UTC+08:00"
     "window": ["00:00", "23:59"],              # 清除时段: only block inside this local-time window (can cross midnight)
     "recurrence": {"every": "month", "day": 1, "at": "14:00"},  # 循环时段
@@ -88,12 +91,13 @@ def load_state():
         try:
             s = json.loads(STATE_PATH.read_text(encoding="utf-8"))
             s.setdefault("blocked", {})
+            s.setdefault("muted", {})
             s.setdefault("failed", {})
             s.setdefault("lastRun", None)
             return s
         except Exception as e:
             out(f"!! cannot parse {STATE_PATH}: {e}")
-    return {"blocked": {}, "failed": {}, "lastRun": None}
+    return {"blocked": {}, "muted": {}, "failed": {}, "lastRun": None}
 
 
 def save_state(state):
@@ -271,7 +275,7 @@ def extract_ct0(cookie):
     return m.group(1) if m else ""
 
 
-def x_block(handle, cookie, ct0, bearer, timeout=30):
+def x_block(handle, cookie, ct0, bearer, timeout=30, url=BLOCK_URL):
     body = urllib.parse.urlencode({"screen_name": handle}).encode()
     headers = {
         "authorization": "Bearer " + bearer,
@@ -285,7 +289,7 @@ def x_block(handle, cookie, ct0, bearer, timeout=30):
         "referer": "https://x.com/",
         "origin": "https://x.com",
     }
-    req = urllib.request.Request(BLOCK_URL, data=body, headers=headers, method="POST")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.read().decode("utf-8", "replace"), {k.lower(): v for k, v in r.headers.items()}
@@ -297,13 +301,21 @@ def x_block(handle, cookie, ct0, bearer, timeout=30):
 
 # ------------------------------------------------------------------ blocking
 
-def block_pending(cfg, state, handles, limit=None, dry_run=False):
+def block_pending(cfg, state, handles, limit=None, dry_run=False, mode=None):
     cookie = (cfg.get("cookie") or "").strip()
     ct0 = extract_ct0(cookie)
     if not cookie or not ct0 or "auth_token=" not in cookie:
         out("!! missing X cookies. Put your x.com cookie header into vayne.config.json (key: cookie),")
         out("   or run `python vayne.py set-cookie \"<cookie header>\"` / `python vayne.py login`.")
         return 2
+
+    mode = (mode or cfg.get("mode") or "block").lower()
+    if mode not in MODES:
+        out(f"!! unknown mode {mode!r}; use 'block' (屏蔽) or 'mute' (隐藏)")
+        return 2
+    verb = "mute" if mode == "mute" else "block"
+    endpoint = MUTE_URL if mode == "mute" else BLOCK_URL
+    done_map = state.setdefault("muted" if mode == "mute" else "blocked", {})
 
     bearer = cfg.get("bearer") or DEFAULT_BEARER
     max_wait = int(cfg.get("max_rate_wait_s", 960))
@@ -314,9 +326,8 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
     rest_lo, rest_hi = (pacing.get("rest_every") or [10, 25])[:2]
     rest_s_lo, rest_s_hi = (pacing.get("rest_s") or [30, 180])[:2]
 
-    blocked = state["blocked"]
     failed = state["failed"]
-    pending = [h for h in handles if h not in blocked]
+    pending = [h for h in handles if h not in done_map]
     if not pending:
         out("NO_NEW")
         return 0
@@ -341,7 +352,7 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
         out("NO_NEW")
         return 0
 
-    out(f"pending {len(pending)} this_run {budget} daily {daily.get('count', 0)}/{daily_cap}")
+    out(f"mode {mode} ({verb}) pending {len(pending)} this_run {budget} daily {daily.get('count', 0)}/{daily_cap}")
     ok = fail = waits = 0
     next_rest_at = random.randint(int(rest_lo), int(rest_hi))
 
@@ -349,7 +360,7 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
         time.sleep(random.uniform(float(delay_lo), float(delay_hi)))
         status, body, hdr = 0, "", {}
         for attempt in range(4):
-            status, body, hdr = x_block(h, cookie, ct0, bearer)
+            status, body, hdr = x_block(h, cookie, ct0, bearer, url=endpoint)
             if status == 200:
                 break
             remaining = int(hdr.get("x-rate-limit-remaining", "999") or 999)
@@ -366,9 +377,9 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
 
         if status == 200:
             if dry_run:
-                out(f"[dry-run] would block {h}")
+                out(f"[dry-run] would {mode} {h}")
             else:
-                blocked[h] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                done_map[h] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 failed.pop(h, None)
                 daily["count"] = int(daily.get("count", 0)) + 1
             ok += 1
@@ -392,8 +403,8 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
 
     if not dry_run:
         save_state(state)
-    remaining = len([x for x in handles if x not in blocked])
-    out(f"DONE {json.dumps({'pending': len(pending), 'this_run': budget, 'ok': ok, 'fail': fail, 'rateWaits': waits, 'remaining': remaining, 'totalBlocked': len(blocked)})}")
+    remaining = len([x for x in handles if x not in done_map])
+    out(f"DONE {json.dumps({'mode': mode, 'pending': len(pending), 'this_run': budget, 'ok': ok, 'fail': fail, 'rateWaits': waits, 'remaining': remaining, 'totalDone': len(done_map)})}")
     return 0
 
 
@@ -412,12 +423,15 @@ def cmd_status(_args):
     out(f"recurrence: {json.dumps(rec, ensure_ascii=False)}  next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')}")
     out(f"cookie  : {'yes' if cfg.get('cookie') else 'NO - set it with `vayne.py set-cookie` or `vayne.py login`'}")
     out(f"list    : {len(handles)} handles" + ("" if handles else " (run `vayne.py fetch-list` first)"))
-    out(f"blocked : {len(state['blocked'])}   failed: {len(state['failed'])}")
-    out(f"pending : {len([h for h in handles if h not in state['blocked']])}")
+    mode = (cfg.get("mode") or "block").lower()
+    done_key = "muted" if mode == "mute" else "blocked"
+    out(f"mode    : {mode} ({'hide/mute' if mode == 'mute' else 'block'})")
+    out(f"blocked : {len(state['blocked'])}   muted: {len(state.get('muted', {}))}   failed: {len(state['failed'])}")
+    out(f"pending : {len([h for h in handles if h not in state.get(done_key, {})])} (for current mode)")
     out(f"lastRun : {state.get('lastRun')}")
     out(f"pacing  : {json.dumps(cfg.get('pacing') or {}, ensure_ascii=False)}")
     out(f"daily   : {json.dumps(state.get('daily') or {}, ensure_ascii=False)}  backlog={bool(state.get('backlog'))}")
-    pending_n = len([h for h in handles if h not in state['blocked']])
+    pending_n = len([h for h in handles if h not in state.get(done_key, {})])
     cap = int((cfg.get('pacing') or {}).get('daily_cap', 200))
     if pending_n > 0 and cap > 0:
         days = math.ceil(pending_n / cap)
@@ -450,7 +464,7 @@ def cmd_block(args):
     if not handles:
         out("list is empty - run `python vayne.py fetch-list` first")
         return 1
-    return block_pending(cfg, state, handles, limit=args.limit, dry_run=args.dry_run)
+    return block_pending(cfg, state, handles, limit=args.limit, dry_run=args.dry_run, mode=getattr(args, "mode", None))
 
 
 def cmd_run(_args):
@@ -492,9 +506,11 @@ def cmd_run(_args):
         if not handles:
             handles = fetch_list(cfg.get("list_url") or LIST_URL)
 
-    rc = block_pending(cfg, state, handles)
+    mode = (cfg.get("mode") or "block").lower()
+    done_map = state.setdefault("muted" if mode == "mute" else "blocked", {})
+    rc = block_pending(cfg, state, handles, mode=mode)
     if rc == 0:
-        left = [h for h in handles if h not in state["blocked"]]
+        left = [h for h in handles if h not in done_map]
         if not left:
             state["lastRun"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             state["backlog"] = False
@@ -502,6 +518,18 @@ def cmd_run(_args):
         else:
             out(f"BACKLOG {len(left)} left - next tick continues")
     return rc
+
+
+def cmd_set_mode(args):
+    cfg = load_config()
+    mode = (args.mode or "").lower().strip()
+    if mode not in MODES:
+        out("mode must be 'block' (屏蔽) or 'mute' (hide/mute)")
+        return 1
+    cfg["mode"] = mode
+    save_config(cfg)
+    out(f"mode set to {mode} ({'hide/mute' if mode == 'mute' else 'block'})")
+    return 0
 
 
 def cmd_set_cookie(args):
@@ -561,15 +589,18 @@ def main():
     p_block = sub.add_parser("block")
     p_block.add_argument("--limit", type=int, default=None)
     p_block.add_argument("--dry-run", action="store_true")
+    p_block.add_argument("--mode", choices=list(MODES), default=None, help="block (屏蔽) or mute (隐藏); defaults to config.mode")
     sub.add_parser("run")
     sub.add_parser("login")
+    p_sm = sub.add_parser("set-mode")
+    p_sm.add_argument("mode", help="block or mute")
     p_sc = sub.add_parser("set-cookie")
     p_sc.add_argument("cookie")
 
     args = ap.parse_args()
     fn = {"status": cmd_status, "init": cmd_init, "fetch-list": cmd_fetch_list,
           "block": cmd_block, "run": cmd_run, "login": cmd_login,
-          "set-cookie": cmd_set_cookie}.get(args.cmd)
+          "set-cookie": cmd_set_cookie, "set-mode": cmd_set_mode}.get(args.cmd)
     if not fn:
         ap.print_help()
         return 0

@@ -24,9 +24,20 @@ Block every account on the hardlabor.ai list on X: an agent skill plus a zero-de
 - Timezone is auto-detected from the user's machine; the **blocking window** (`window`) and **recurrence** (`recurrence`) are set by the user
 - Pure Python 3.9+ standard library — **no ego-lite, no Playwright required** (Playwright is only used by the optional `vayne.py login`)
 
+## Hide (mute) vs block
+
+| | Hide / mute (`mute`) | Block (`block`, default) |
+|---|---|---|
+| On X | Mute user | Block user |
+| For you | Their posts stop appearing in your timeline | You do not see them and they cannot reply to your posts |
+| For them | Unaffected; they are not notified | Their interaction with you is restricted |
+| X endpoint | `mutes/users/create.json` | `blocks/create.json` |
+
+State is tracked separately in `vayne.state.json` (`muted` vs `blocked`), so switching modes and re-running does not duplicate work. Switch with `python vayne.py set-mode mute` / `python vayne.py set-mode block`, or run `python vayne.py block --mode mute`.
+
 ## How an agent uses it
 
-> **On first import, ask the user for the schedule. Do not tell them to edit JSON by hand.** Timezone is auto-detected, so do not ask about it. Ask two things: 1) Blocking window (`window`, e.g. `09:00-21:00`)? 2) Recurrence (e.g. monthly on the 1st at `14:00`)? Write their answers into `vayne.config.json` yourself and set up the scheduler for them (cron / Task Scheduler / agent cron).
+> **On first import, ask the user. Do not tell them to edit JSON by hand.** Timezone is auto-detected, so do not ask about it. Ask three things: 1) Should Vayne **hide (mute)** or **block** the accounts in the list? 2) Blocking window (`window`, e.g. `09:00-21:00`)? 3) Recurrence (e.g. monthly on the 1st at `14:00`)? Write their answers into `vayne.config.json` yourself (`mode` = `mute` or `block`) and set up the scheduler for them (cron / Task Scheduler / agent cron).
 >
 > **If the user ignores the question**: run a single cleanup (`fetch-list` + `block`) and do not create any recurring job.
 >
@@ -94,6 +105,7 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 | key | meaning | example |
 |---|---|---|
 | `timezone` | timezone, defaults to `auto` (matches the user's local machine timezone) | override with `Asia/Shanghai`, `America/New_York`, or `UTC+08:00` |
+| `mode` | whether to **hide (mute)** or **block** accounts in the list | `block` (default) = block; `mute` = hide/mute |
 | `window` | **blocking window**: only act inside this local-time window; may cross midnight | `["09:00", "21:00"]` or `["22:00", "06:00"]` |
 | `recurrence` | **recurrence**: how often and at what time | `{"every":"month","day":1,"at":"14:00"}` · `{"every":"week","weekday":0,"at":"09:00"}` (0=Monday) · `{"every":"day","at":"03:00"}` |
 | `list_url` | list URL | default `https://hardlabor.ai/list` |

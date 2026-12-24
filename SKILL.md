@@ -9,11 +9,14 @@ description: "Vayne - block every account on the hardlabor.ai list (在押名单
 
 ## First import: ask about scheduling (mandatory)
 
-Before running on a fresh install, **ask the user** (never tell them to edit JSON by hand). Timezone is auto-matched to their machine (`"timezone": "auto"`), so do NOT ask for timezone. Only ask two things:
-1. The blocking window (`window`, e.g. `09:00-21:00` local time, crossing midnight allowed).
-2. The recurrence (`recurrence`, e.g. monthly on the 1st at `14:00`, weekly on Monday, or daily).
+Before running on a fresh install, **ask the user** (never tell them to edit JSON by hand). Timezone is auto-matched (`"timezone": "auto"`), so never ask for timezone. Ask only these three things:
+1. **Action mode: hide (隐藏) or block (屏蔽)?**
+   - `mute` (**隐藏/静音**): their posts stop showing in the user's timeline, and they do not know. Endpoint `mutes/users/create.json`.
+   - `block` (**屏蔽/拉黑**, default): full X block (`blocks/create.json`).
+2. The clearing window (`window`, e.g. `09:00-21:00` local time, crossing midnight allowed).
+3. The recurrence (`recurrence`, e.g. monthly on the 1st at `14:00`, weekly on Monday, or daily).
 
-Take their answers, write them into `vayne.config.json` yourself (`window`, `recurrence`; leave `timezone` as `auto` or omit it), and register the scheduler for them (OS cron / Task Scheduler, or your agent's scheduler).
+Take their answers, write them into `vayne.config.json` yourself (`mode`, `window`, `recurrence`; leave `timezone` as `auto` or omit it), and register the scheduler for them (OS cron / Task Scheduler, or your agent's scheduler). You can also switch anytime with `python vayne.py set-mode mute` / `set-mode block`, or pass `--mode mute|block` to `block`. State is tracked separately (`muted` and `blocked` in `vayne.state.json`).
 
 **When asking about the schedule, also explain the random-pacing mechanism to the user (required):**
 - **Why**: we do not block everything at once. Requests use random intervals (2–8s between calls, 30–180s rests every 10–25 blocks), random batch sizes, and a daily cap, so X does not flag the account as a bot.
@@ -53,6 +56,7 @@ Never print the cookie value back to the user.
 
 | key | meaning |
 |---|---|
+| `mode` | `block` (屏蔽, default) or `mute` (隐藏/静音). Separate state maps `blocked` and `muted` in `vayne.state.json`. |
 | `timezone` | Default `"auto"` = automatically matches the user's local machine timezone (do not ask the user). Override only if requested: `Asia/Shanghai`, `America/New_York`, or `UTC+08:00`. |
 | `window` | 清除时段 / allowed run window, local time `["HH:MM","HH:MM"]`. `run` refuses to block outside this window. Crossing midnight is fine: `["22:00","06:00"]`. |
 | `recurrence` | 循环时段: `{"every":"month","day":1,"at":"14:00"}`, or `{"every":"week","weekday":0,"at":"09:00"}`, or `{"every":"day","at":"03:00"}`. `weekday` 0=Monday. |

@@ -24,9 +24,21 @@
 - 时区自动匹配用户本机时区，**清除时段**（window）和**循环时段**（recurrence）由用户设定
 - 只要 Python 3.9+ 标准库，**不需要 ego-lite、不需要 Playwright**（Playwright 只在可选的 `vayne.py login` 里用）
 
+## 隐藏（mute）还是屏蔽（block）？
+
+| | 隐藏（`mute`） | 屏蔽（`block`，默认） |
+|---|---|---|
+| 在 X 上叫什么 | 静音 / 隐藏 | 拉黑 / 屏蔽 |
+| 你会看到对方吗 | 你的时间线里不再出现对方的帖子 | 看不到对方，对方也看不到你的回复 |
+| 对方能看到你吗 | 不受影响，对方不知道被隐藏 | 对方被限制互动（一般不会收到通知） |
+| X 接口 | `mutes/users/create.json` | `blocks/create.json` |
+
+- 两套账本分开记：`vayne.state.json` 里的 `muted` 和 `blocked`。切模式重跑不会重复处理已经做过的那一类。
+- 切换方式：`python vayne.py set-mode mute` 或 `python vayne.py set-mode block`，或者执行 `python vayne.py block --mode mute`。
+
 ## 给 Agent 的操作说明
 
-> **第一次导入时，必须主动问用户循环时间（不要让用户自己去改 JSON）**：时区自动匹配用户本机时区，不用问。只问两件事：1) 允许清理的时段（window）是什么（比如只在白天 09:00-21:00）？2) 循环时间（recurrence）怎么设（比如每月 1 号下午 2 点）？拿到答案后，你直接写进 `vayne.config.json`，并帮用户挂好定时任务（cron / Windows 计划任务 / agent 定时任务）。
+> **第一次导入时，必须主动问用户（不要让用户自己去改 JSON）**：时区自动匹配用户本机时区，不用问。要问三件事：1) 对名单里的账号要**隐藏**还是**屏蔽**？2) 允许清理的时段（window）是什么（比如只在白天 09:00-21:00）？3) 循环时间（recurrence）怎么设（比如每月 1 号下午 2 点）？拿到答案后，你直接写进 `vayne.config.json`（`mode` 填 `mute` 或 `block`），并帮用户挂好定时任务（cron / Windows 计划任务 / agent 定时任务）。
 >
 > **如果用户置之不理**：只清理一次（`fetch-list` + `block`），**不创建任何自动任务**。默认参数只是兜底，不是替用户排程。
 >
@@ -94,6 +106,7 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 | 字段 | 含义 | 例子 |
 |---|---|---|
 | `timezone` | 时区，默认 `auto` = 自动匹配用户本机时区（一般不用改） | 手动覆盖可填 `Asia/Shanghai`、`America/New_York` 或 `UTC+08:00` |
+| `mode` | 对名单账号执行 **隐藏** 还是 **屏蔽** | `block` = 屏蔽/拉黑（默认）；`mute` = 隐藏/静音 |
 | `window` | **清除时段**：只在这个本地时间窗口内真正动手；可跨午夜 | `["09:00", "21:00"]` 或 `["22:00", "06:00"]` |
 | `recurrence` | **循环时段**：多久一轮、几点 | `{"every":"month","day":1,"at":"14:00"}` · `{"every":"week","weekday":0,"at":"09:00"}`（0=周一）· `{"every":"day","at":"03:00"}` |
 | `list_url` | 名单地址 | 默认 `https://hardlabor.ai/list` |
