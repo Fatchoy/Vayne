@@ -41,7 +41,7 @@ Never print the cookie value back to the user.
 | `window` | 清除时段 / allowed run window, local time `["HH:MM","HH:MM"]`. `run` refuses to block outside this window. Crossing midnight is fine: `["22:00","06:00"]`. |
 | `recurrence` | 循环时段: `{"every":"month","day":1,"at":"14:00"}`, or `{"every":"week","weekday":0,"at":"09:00"}`, or `{"every":"day","at":"03:00"}`. `weekday` 0=Monday. |
 | `list_url` | default `https://hardlabor.ai/list` |
-| `throttle_ms` | delay between block requests (default 350) |
+| `pacing` | anti-bot pacing: `delay_s` [2,8], `batch` [10,30], `daily_cap` 200, `rest_every` [10,25], `rest_s` [30,180] |
 | `max_rate_wait_s` | max wait on rate limit (default 960) |
 
 `vayne.py run` decides by itself whether it is due and inside `window`:
@@ -49,6 +49,8 @@ Never print the cookie value back to the user.
 - prints `NOT_DUE next ...` → nothing to do, reply `(no output)` to the user.
 - prints `DUE but outside window ...` → wait for next tick.
 - otherwise it blocks pending handles, updates `vayne.state.json`, prints `DONE {...}`.
+
+Pacing: each run blocks a random `batch` (10-30 by default) with random delays and rests, and stops at `daily_cap` per local day. When work remains it prints `BACKLOG N left` and the next tick continues. The script never calls a model, so a cron tick costs zero LLM tokens.
 
 ### 3. Schedule the ticks
 
@@ -62,7 +64,7 @@ Vayne does not install its own daemon. Point ANY scheduler at `python vayne.py r
   ```
   schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
   ```
-- **Alma / Claude Code / Codex scheduled task**: make the agent run `python vayne.py run` on a schedule and report only when the output is not `NOT_DUE` / `(no output)`.
+- **Alma / Claude Code / Codex scheduled task**: works, but each agent turn costs tokens. Prefer OS cron / Task Scheduler when you can: the script needs no model.
 
 Hourly ticks are fine: `run` is a no-op until the recurrence + window line up.
 
@@ -74,6 +76,8 @@ Hourly ticks are fine: `run` is a no-op until the recurrence + window line up.
 | `DONE {"pending":N,"ok":N,"fail":N,"rateWaits":N,"totalBlocked":N}` | done |
 | `NOT_DUE next ...` | recurrence not reached yet |
 | `DUE but outside window ...` | due, but outside 清除时段 |
+| `BACKLOG N left` | pacing budget used up; next tick continues |
+| `DAILY_CAP ...` | daily cap reached for today |
 | `!! missing X cookies ...` | run `set-cookie` or `login` first |
 
 Errors: HTTP 404 `{"code":50,"message":"User not found."}` = account deleted/suspended → recorded in `failed`, skipped next time. 429 / `x-rate-limit-remaining: 0` → waits for `x-rate-limit-reset`.

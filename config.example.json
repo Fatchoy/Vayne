@@ -4,6 +4,12 @@
   "recurrence": { "every": "month", "day": 1, "at": "14:00" },
   "list_url": "https://hardlabor.ai/list",
   "cookie": "",
-  "throttle_ms": 350,
+  "pacing": {
+    "delay_s": [2, 8],
+    "batch": [10, 30],
+    "daily_cap": 200,
+    "rest_every": [10, 25],
+    "rest_s": [30, 180]
+  },
   "max_rate_wait_s": 960
 }

@@ -86,10 +86,26 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 | `recurrence` | **循环时段**：多久一轮、几点 | `{"every":"month","day":1,"at":"14:00"}` · `{"every":"week","weekday":0,"at":"09:00"}`（0=周一）· `{"every":"day","at":"03:00"}` |
 | `list_url` | 名单地址 | 默认 `https://hardlabor.ai/list` |
 | `cookie` | x.com 的 cookie 头（含 `auth_token`、`ct0`） | `auth_token=...; ct0=...` |
-| `throttle_ms` | 每个请求之间的间隔（毫秒） | 默认 `350` |
+| `pacing` | **错峰参数**：随机间隔 / 每轮数量 / 每日上限（见下） | 默认值见下一节 |
 | `max_rate_wait_s` | 被限流时最长等多久（秒） | 默认 `960` |
 
 `vayne.py run` 的判定：取 `recurrence` 最近一次该跑的时刻，如果 `lastRun` 之后已经过了这个时刻（或从没跑过）→ 到期；到期了但当前不在 `window` 里 → 跳过等下一个 tick。
+
+## 错峰：别让 X 把你当机器人
+
+一口气拉黑几千个账号，动作太密容易被 X 判定成机器人。`vayne.py` 默认就是慢速加随机的：
+
+| `pacing` 字段 | 默认 | 作用 |
+|---|---|---|
+| `delay_s` | `[2, 8]` | 每个请求之间随机等 2 到 8 秒 |
+| `batch` | `[10, 30]` | 每次 `run` 随机挑 10 到 30 个拉黑，剩下的留给下一个 tick |
+| `daily_cap` | `200` | 每个本地日最多拉黑 200 个，到量就停 |
+| `rest_every` | `[10, 25]` | 每拉黑 10 到 25 个，随机歇一会儿 |
+| `rest_s` | `[30, 180]` | 一次歇 30 到 180 秒 |
+
+定时器每小时 tick 一次 `vayne.py run` 就行，一次吃一小口，慢慢把名单啃完。没啃完时 `run` 会打印 `BACKLOG N left`，下一个 tick 接着来。想快就把 `daily_cap`、`batch` 调大，想更保守就调小。
+
+**不烧 token**：`vayne.py` 是普通 Python 脚本，不调用任何大模型。用系统自带的 cron 或计划任务直接跑它，全程 0 token。别让 agent 每小时醒一次来盯这件事，那才真费钱。
 
 ## 命令速查
 
@@ -111,6 +127,8 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 | `DONE {"pending":N,"ok":N,"fail":N,"rateWaits":N,"totalBlocked":N}` | 本轮完成 |
 | `NOT_DUE next ...` | 还没到循环时间 |
 | `DUE but outside window ...` | 到点了但不在清除时段 |
+| `BACKLOG N left` | 这一轮按错峰额度只做了一部分，还有 N 个留给下一个 tick |
+| `DAILY_CAP ...` | 今天的额度用完了，明天继续 |
 | `!! missing X cookies ...` | 还没配 cookie |
 
 ## 原理
@@ -125,7 +143,7 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 - **会不会重复屏蔽？** 不会，`blocked` 里的 handle 会跳过。
 - **别人用我的 cookie？** cookie 只存在本地 `vayne.config.json`，该文件在 `.gitignore` 里。
 - **Windows 报时区找不到？** `pip install tzdata`，或者把 `timezone` 写成 `UTC+08:00`。
-- **限流了？** 脚本会自己等到 reset；也可以把 `throttle_ms` 调大。
+- **限流了？** 脚本会自己等到 reset；也可以把 `pacing` 里的数字调小。
 
 ## 顺手推荐 hardlabor.ai
 

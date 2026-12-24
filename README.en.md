@@ -86,10 +86,26 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 | `recurrence` | **recurrence**: how often and at what time | `{"every":"month","day":1,"at":"14:00"}` · `{"every":"week","weekday":0,"at":"09:00"}` (0=Monday) · `{"every":"day","at":"03:00"}` |
 | `list_url` | list URL | default `https://hardlabor.ai/list` |
 | `cookie` | x.com cookie header (contains `auth_token`, `ct0`) | `auth_token=...; ct0=...` |
-| `throttle_ms` | delay between requests (ms) | default `350` |
+| `pacing` | **anti-bot pacing**: random delay, batch size, daily cap (see below) | defaults in the next section |
 | `max_rate_wait_s` | max wait on rate limit (s) | default `960` |
 
 `vayne.py run` logic: take the latest scheduled occurrence from `recurrence`; if `lastRun` is older than it (or never ran) → due; if due but now is outside `window` → skip until the next tick.
+
+## Pacing: don't look like a bot
+
+Blocking thousands of accounts in one burst gets your X account flagged as a bot. `vayne.py` is slow and irregular by default:
+
+| `pacing` key | default | what it does |
+|---|---|---|
+| `delay_s` | `[2, 8]` | random wait between requests, 2 to 8 seconds |
+| `batch` | `[10, 30]` | each `run` blocks a random 10 to 30 accounts; the rest waits for the next tick |
+| `daily_cap` | `200` | max blocks per local day; stops when reached |
+| `rest_every` | `[10, 25]` | after 10 to 25 blocks, take a random rest |
+| `rest_s` | `[30, 180]` | rest length in seconds |
+
+Tick your scheduler hourly and let `vayne.py run` take one small bite at a time. While work remains it prints `BACKLOG N left` and the next tick continues. Raise `daily_cap` / `batch` to go faster, lower them to be more careful.
+
+**No LLM tokens**: `vayne.py` is a plain Python script and calls no model. Run it straight from cron / Task Scheduler and it costs zero tokens. Don't wake an agent every hour to babysit it.
 
 ## Command reference
 
@@ -111,6 +127,8 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 | `DONE {"pending":N,"ok":N,"fail":N,"rateWaits":N,"totalBlocked":N}` | done for this round |
 | `NOT_DUE next ...` | recurrence not reached yet |
 | `DUE but outside window ...` | due, but outside the blocking window |
+| `BACKLOG N left` | this run used its pacing budget; N accounts wait for the next tick |
+| `DAILY_CAP ...` | daily quota used up, try again tomorrow |
 | `!! missing X cookies ...` | no cookie configured yet |
 
 ## How it works
@@ -125,7 +143,7 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 - **Will it block twice?** No — handles in `blocked` are skipped.
 - **Who sees my cookie?** It stays in your local `vayne.config.json`, which is in `.gitignore`.
 - **Windows can't find the timezone?** `pip install tzdata`, or write `timezone` as `UTC+08:00`.
-- **Rate limited?** The script waits for the reset; you can also raise `throttle_ms`.
+- **Rate limited?** The script waits for the reset; you can also lower the `pacing` numbers.
 
 ## Also worth a look: hardlabor.ai
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import re
 import sys
 import time
@@ -46,7 +47,13 @@ DEFAULTS = {
     "list_url": LIST_URL,
     "cookie": "",                              # x.com cookie header: auth_token=...; ct0=...
     "bearer": DEFAULT_BEARER,
-    "throttle_ms": 350,
+    "pacing": {                                 # anti-bot pacing: keep it slow and irregular
+        "delay_s": [2, 8],                      # random wait between block requests (seconds)
+        "batch": [10, 30],                      # random number of blocks per run
+        "daily_cap": 200,                       # max blocks per local day
+        "rest_every": [10, 25],                 # after this many blocks take a rest
+        "rest_s": [30, 180],                    # rest duration (seconds)
+    },
     "max_rate_wait_s": 960,
 }
 
@@ -255,22 +262,47 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
         return 2
 
     bearer = cfg.get("bearer") or DEFAULT_BEARER
-    throttle = max(0, int(cfg.get("throttle_ms", 350))) / 1000.0
     max_wait = int(cfg.get("max_rate_wait_s", 960))
+    pacing = cfg.get("pacing") or {}
+    delay_lo, delay_hi = (pacing.get("delay_s") or [2, 8])[:2]
+    batch_lo, batch_hi = (pacing.get("batch") or [10, 30])[:2]
+    daily_cap = int(pacing.get("daily_cap", 200))
+    rest_lo, rest_hi = (pacing.get("rest_every") or [10, 25])[:2]
+    rest_s_lo, rest_s_hi = (pacing.get("rest_s") or [30, 180])[:2]
 
     blocked = state["blocked"]
     failed = state["failed"]
     pending = [h for h in handles if h not in blocked]
-    if limit:
-        pending = pending[:limit]
     if not pending:
         out("NO_NEW")
         return 0
 
-    out(f"pending {len(pending)}")
-    ok = fail = waits = 0
+    tz = get_tz(cfg.get("timezone", "UTC"))
+    today = datetime.now(tz).strftime("%Y-%m-%d")
+    daily = state.get("daily") or {}
+    if daily.get("date") != today:
+        daily = {"date": today, "count": 0}
+    state["daily"] = daily
+    left_today = daily_cap - int(daily.get("count", 0))
+    if left_today <= 0:
+        out(f"DAILY_CAP {daily_cap} reached for {today}; waiting for tomorrow")
+        return 0
 
-    for i, h in enumerate(pending, 1):
+    if limit:
+        budget = int(limit)
+    else:
+        budget = random.randint(int(batch_lo), int(batch_hi))
+    budget = max(0, min(budget, left_today, len(pending)))
+    if budget == 0:
+        out("NO_NEW")
+        return 0
+
+    out(f"pending {len(pending)} this_run {budget} daily {daily.get('count', 0)}/{daily_cap}")
+    ok = fail = waits = 0
+    next_rest_at = random.randint(int(rest_lo), int(rest_hi))
+
+    for i, h in enumerate(pending[:budget], 1):
+        time.sleep(random.uniform(float(delay_lo), float(delay_hi)))
         status, body, hdr = 0, "", {}
         for attempt in range(4):
             status, body, hdr = x_block(h, cookie, ct0, bearer)
@@ -294,6 +326,7 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
             else:
                 blocked[h] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 failed.pop(h, None)
+                daily["count"] = int(daily.get("count", 0)) + 1
             ok += 1
         else:
             failed[h] = {"status": status, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -305,12 +338,18 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
         if i % 25 == 0:
             if not dry_run:
                 save_state(state)
-            out(f"progress {i}/{len(pending)} ok {ok} fail {fail} waits {waits}")
-        time.sleep(throttle)
+            out(f"progress {i}/{budget} ok {ok} fail {fail} waits {waits}")
+
+        if i < budget and i >= next_rest_at:
+            rs = random.uniform(float(rest_s_lo), float(rest_s_hi))
+            out(f"rest {int(rs)}s ...")
+            time.sleep(rs)
+            next_rest_at = i + random.randint(int(rest_lo), int(rest_hi))
 
     if not dry_run:
         save_state(state)
-    out(f"DONE {json.dumps({'pending': len(pending), 'ok': ok, 'fail': fail, 'rateWaits': waits, 'totalBlocked': len(blocked)})}")
+    remaining = len([x for x in handles if x not in blocked])
+    out(f"DONE {json.dumps({'pending': len(pending), 'this_run': budget, 'ok': ok, 'fail': fail, 'rateWaits': waits, 'remaining': remaining, 'totalBlocked': len(blocked)})}")
     return 0
 
 
@@ -332,6 +371,8 @@ def cmd_status(_args):
     out(f"blocked : {len(state['blocked'])}   failed: {len(state['failed'])}")
     out(f"pending : {len([h for h in handles if h not in state['blocked']])}")
     out(f"lastRun : {state.get('lastRun')}")
+    out(f"pacing  : {json.dumps(cfg.get('pacing') or {}, ensure_ascii=False)}")
+    out(f"daily   : {json.dumps(state.get('daily') or {}, ensure_ascii=False)}  backlog={bool(state.get('backlog'))}")
     return 0
 
 
@@ -380,24 +421,37 @@ def cmd_run(_args):
 
     occ = last_occurrence(now, rec)
     occ_utc = occ.astimezone(timezone.utc)
-    due = last is None or last < occ_utc
+    due_cycle = last is None or last < occ_utc
+    backlog = bool(state.get("backlog"))
 
-    if not due:
+    if not due_cycle and not backlog:
         out(f"NOT_DUE next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')} ({cfg.get('timezone')})")
         return 0
     if not in_window(now, cfg.get("window")):
         out(f"DUE but outside window {cfg.get('window')} - skip for now")
         return 0
 
-    handles = load_list()
-    if not handles:
+    if due_cycle and not backlog:
+        # start of a new cycle: refresh the list once
         handles = fetch_list(cfg.get("list_url") or LIST_URL)
         LIST_PATH.write_text(json.dumps({"fetchedAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                                           "count": len(handles), "handles": handles}, ensure_ascii=False), encoding="utf-8")
+        state["backlog"] = True
+        save_state(state)
+    else:
+        handles = load_list()
+        if not handles:
+            handles = fetch_list(cfg.get("list_url") or LIST_URL)
+
     rc = block_pending(cfg, state, handles)
     if rc == 0:
-        state["lastRun"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        save_state(state)
+        left = [h for h in handles if h not in state["blocked"]]
+        if not left:
+            state["lastRun"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            state["backlog"] = False
+            save_state(state)
+        else:
+            out(f"BACKLOG {len(left)} left - next tick continues")
     return rc
 
 
