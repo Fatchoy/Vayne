@@ -4,7 +4,7 @@
 
 <h1 align="center">Vayne</h1>
 
-<p align="center"><b>把 hardlabor.ai/list（在押名单）里的 X 账号全部屏蔽 —— 给 Agent 用的 skill + 零依赖命令行。</b></p>
+<p align="center"><b>屏蔽X上AI自动回复机器人的skill工具包</b></p>
 
 <p align="center">
   <a href="README.en.md">English README</a> ·
@@ -16,6 +16,8 @@
 
 ## 这是什么
 
+把 hardlabor.ai/list（在押名单）里的 X 账号全部屏蔽 —— 给 Agent 用的 skill + 零依赖命令行。
+
 - 抓 <https://hardlabor.ai/list> 的全量名单（2808 个 X 账号）
 - 在**你自己登录的 X 账号**上逐个屏蔽
 - 本地有状态账本 `vayne.state.json`，所以重复运行只会处理**新增**的人
@@ -23,6 +25,11 @@
 - 只要 Python 3.9+ 标准库，**不需要 ego-lite、不需要 Playwright**（Playwright 只在可选的 `vayne.py login` 里用）
 
 ## 给 Agent 的操作说明
+
+> **第一次导入时，必须主动问用户循环时间（不要让用户自己去改 JSON）**：导入后主动问三句：1) 你在哪个时区？2) 允许清理的时段（window）是什么（比如只在白天 09:00-21:00）？3) 循环时间（recurrence）怎么设（比如每月 1 号下午 2 点）？拿到答案后，你直接写进 `vayne.config.json`，并帮用户挂好定时任务（cron / Windows 计划任务 / agent 定时任务）。
+>
+> **如果用户置之不理**：只清理一次（`fetch-list` + `block`），**不创建任何自动任务**。默认参数只是兜底，不是替用户排程。
+
 
 ### 1) 放进 skill 目录
 

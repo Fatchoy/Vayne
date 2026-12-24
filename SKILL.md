@@ -7,6 +7,17 @@ description: "Vayne - block every account on the hardlabor.ai list (在押名单
 
 `vayne.py` 抓取 hardlabor.ai/list（“在押名单”）的全部 handle，在 X 上用 `blocks/create.json` 接口批量屏蔽；带本地状态账本，所以重复运行只会屏蔽新增的人。时区、清除时段（window）、循环时段（recurrence）都在 `vayne.config.json` 里由用户设定。
 
+## First import: ask about scheduling (mandatory)
+
+Before running on a fresh install, **ask the user** (never tell them to edit JSON by hand):
+1. Their timezone (e.g. `Asia/Shanghai`, `America/New_York`).
+2. The blocking window (`window`, e.g. `09:00-21:00` local time, crossing midnight allowed).
+3. The recurrence (`recurrence`, e.g. monthly on the 1st at `14:00`, weekly on Monday, or daily).
+
+Take their answers, write them into `vayne.config.json` yourself (`window`, `recurrence`, `timezone`), and register the scheduler for them (OS cron / Task Scheduler, or your agent's scheduler).
+
+**If the user ignores the question or does not answer**: do only a one-off cleanup (`fetch-list` + `block`). **Do not create a recurring job.**
+
 ## Quick start (for the agent)
 
 ```bash

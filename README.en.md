@@ -4,7 +4,7 @@
 
 <h1 align="center">Vayne</h1>
 
-<p align="center"><b>Block every account on the hardlabor.ai list on X — an agent skill + a zero-dependency CLI.</b></p>
+<p align="center"><b>A skill toolkit that blocks AI auto-reply bots on X</b></p>
 
 <p align="center">
   <a href="README.md">中文 README</a> ·
@@ -16,6 +16,8 @@
 
 ## What is this
 
+Block every account on the hardlabor.ai list on X: an agent skill plus a zero-dependency CLI.
+
 - Fetches the full list from <https://hardlabor.ai/list> (2808 X accounts)
 - Blocks them one by one on **your own logged-in X account**
 - Keeps a local ledger `vayne.state.json`, so re-runs only handle **new** accounts
@@ -23,6 +25,11 @@
 - Pure Python 3.9+ standard library — **no ego-lite, no Playwright required** (Playwright is only used by the optional `vayne.py login`)
 
 ## How an agent uses it
+
+> **On first import, ask the user for the schedule. Do not tell them to edit JSON by hand.** Ask three things: 1) Timezone? 2) Blocking window (`window`, e.g. `09:00-21:00`)? 3) Recurrence (e.g. monthly on the 1st at `14:00`)? Write their answers into `vayne.config.json` yourself and set up the scheduler for them (cron / Task Scheduler / agent cron).
+>
+> **If the user ignores the question**: run a single cleanup (`fetch-list` + `block`) and do not create any recurring job.
+
 
 ### 1) Drop it into the skill directory
 
