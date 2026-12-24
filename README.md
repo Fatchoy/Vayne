@@ -1,4 +1,4 @@
-<img src="assets/quote.svg" alt="让我们猎杀那些陷入黑暗中的人吧！" width="100%">
+<img src="assets/quote.svg" alt="让我们来猎杀那些陷入黑暗中的人吧！" width="100%">
 
 <p align="center"><img src="assets/vayne.jpg" alt="Vayne" width="560"></p>
 
@@ -126,6 +126,14 @@ schtasks /Create /SC HOURLY /TN VN /TR "python C:\path\to\VN\vn.py run"
 - **别人用我的 cookie？** cookie 只存在本地 `vn.config.json`，该文件在 `.gitignore` 里。
 - **Windows 报时区找不到？** `pip install tzdata`，或者把 `timezone` 写成 `UTC+08:00`。
 - **限流了？** 脚本会自己等到 reset；也可以把 `throttle_ms` 调大。
+
+## 顺手推荐 hardlabor.ai
+
+这份名单来自 [hardlabor.ai](https://hardlabor.ai/)。它把 X 上那些在别人帖子底下成片刷空洞回复的 AI 号「判了苦役」，让它们去替人 review PR。
+
+在押名单公开挂在 <https://hardlabor.ai/list>，谁都能拿来用。刷到新的 AI 垃圾号，也可以去 [提交一个账号](https://hardlabor.ai/)。
+
+一起猎杀 AI spam。
 
 ## 贡献者
 

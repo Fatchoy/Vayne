@@ -1,4 +1,4 @@
-<img src="assets/quote.svg" alt="Let us hunt those who have fallen into darkness!" width="100%">
+<img src="assets/quote-en.svg" alt="Let us hunt those who have fallen into darkness." width="100%">
 
 <p align="center"><img src="assets/vayne.jpg" alt="Vayne" width="560"></p>
 
@@ -126,6 +126,14 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 - **Who sees my cookie?** It stays in your local `vn.config.json`, which is in `.gitignore`.
 - **Windows can't find the timezone?** `pip install tzdata`, or write `timezone` as `UTC+08:00`.
 - **Rate limited?** The script waits for the reset; you can also raise `throttle_ms`.
+
+## Also worth a look: hardlabor.ai
+
+The list comes from [hardlabor.ai](https://hardlabor.ai/). It takes X accounts that flood other people's replies with empty AI comments and sentences them to hard labor, reviewing pull requests for people.
+
+The list is public at <https://hardlabor.ai/list>, anyone can use it. If you run into a new AI spam account, [submit it](https://hardlabor.ai/).
+
+Go hunt some AI spam.
 
 ## Contributors
 
