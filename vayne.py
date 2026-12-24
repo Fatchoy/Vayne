@@ -304,7 +304,7 @@ def x_block(handle, cookie, ct0, bearer, timeout=30, url=BLOCK_URL):
 def block_pending(cfg, state, handles, limit=None, dry_run=False, mode=None):
     cookie = (cfg.get("cookie") or "").strip()
     ct0 = extract_ct0(cookie)
-    if not cookie or not ct0 or "auth_token=" not in cookie:
+    if (not cookie or not ct0 or "auth_token=" not in cookie) and not dry_run:
         out("!! missing X cookies. Put your x.com cookie header into vayne.config.json (key: cookie),")
         out("   or run `python vayne.py set-cookie \"<cookie header>\"` / `python vayne.py login`.")
         return 2
@@ -359,7 +359,7 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False, mode=None):
     for i, h in enumerate(pending[:budget], 1):
         time.sleep(random.uniform(float(delay_lo), float(delay_hi)))
         status, body, hdr = 0, "", {}
-        for attempt in range(4):
+        for attempt in range(4 if not dry_run else 0):
             status, body, hdr = x_block(h, cookie, ct0, bearer, url=endpoint)
             if status == 200:
                 break
@@ -375,6 +375,8 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False, mode=None):
                 status = 200
             break
 
+        if dry_run:
+            status = 200
         if status == 200:
             if dry_run:
                 out(f"[dry-run] would {mode} {h}")
