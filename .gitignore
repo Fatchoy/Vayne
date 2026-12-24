@@ -1,6 +1,6 @@
 # local secrets / state — never commit these
-vn.config.json
-vn.state.json
-vn.list.json
+vayne.config.json
+vayne.state.json
+vayne.list.json
 __pycache__/
 *.pyc

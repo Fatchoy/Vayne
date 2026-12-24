@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""VN — block every account on the hardlabor.ai list on X (Twitter).
+"""Vayne - block every account on the hardlabor.ai list on X (Twitter).
 
 Pure standard library (Python 3.9+). No browser, no third-party packages
-needed for blocking. Optional: `pip install playwright` only for `vn.py login`.
+needed for blocking. Optional: `pip install playwright` only for `vayne.py login`.
 
 Commands
-  python vn.py status                 show config + list/state summary + next due
-  python vn.py init                   write vn.config.json from defaults
-  python vn.py fetch-list             download the list to vn.list.json
-  python vn.py block [--limit N] [--dry-run]   block pending handles now
-  python vn.py run                    scheduled entry: check timezone/window/recurrence, then block
-  python vn.py login                  optional Playwright helper to capture X cookies
-  python vn.py set-cookie "<string>"  save a copied x.com cookie header into vn.config.json
+  python vayne.py status                 show config + list/state summary + next due
+  python vayne.py init                   write vayne.config.json from defaults
+  python vayne.py fetch-list             download the list to vayne.list.json
+  python vayne.py block [--limit N] [--dry-run]   block pending handles now
+  python vayne.py run                    scheduled entry: check timezone/window/recurrence, then block
+  python vayne.py login                  optional Playwright helper to capture X cookies
+  python vayne.py set-cookie "<string>"  save a copied x.com cookie header into vayne.config.json
 """
 from __future__ import annotations
 
@@ -28,9 +28,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CONFIG_PATH = HERE / "vn.config.json"
-STATE_PATH = HERE / "vn.state.json"
-LIST_PATH = HERE / "vn.list.json"
+CONFIG_PATH = HERE / "vayne.config.json"
+STATE_PATH = HERE / "vayne.state.json"
+LIST_PATH = HERE / "vayne.list.json"
 
 LIST_URL = "https://hardlabor.ai/list"
 BLOCK_URL = "https://x.com/i/api/1.1/blocks/create.json"
@@ -250,8 +250,8 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False):
     cookie = (cfg.get("cookie") or "").strip()
     ct0 = extract_ct0(cookie)
     if not cookie or not ct0 or "auth_token=" not in cookie:
-        out("!! missing X cookies. Put your x.com cookie header into vn.config.json (key: cookie),")
-        out("   or run `python vn.py set-cookie \"<cookie header>\"` / `python vn.py login`.")
+        out("!! missing X cookies. Put your x.com cookie header into vayne.config.json (key: cookie),")
+        out("   or run `python vayne.py set-cookie \"<cookie header>\"` / `python vayne.py login`.")
         return 2
 
     bearer = cfg.get("bearer") or DEFAULT_BEARER
@@ -327,8 +327,8 @@ def cmd_status(_args):
     out(f"timezone: {cfg.get('timezone')}  now {now.strftime('%Y-%m-%d %H:%M')}")
     out(f"window  : {cfg.get('window')}  in_window={in_window(now, cfg.get('window'))}")
     out(f"recurrence: {json.dumps(rec, ensure_ascii=False)}  next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')}")
-    out(f"cookie  : {'yes' if cfg.get('cookie') else 'NO - set it with `vn.py set-cookie` or `vn.py login`'}")
-    out(f"list    : {len(handles)} handles" + ("" if handles else " (run `vn.py fetch-list` first)"))
+    out(f"cookie  : {'yes' if cfg.get('cookie') else 'NO - set it with `vayne.py set-cookie` or `vayne.py login`'}")
+    out(f"list    : {len(handles)} handles" + ("" if handles else " (run `vayne.py fetch-list` first)"))
     out(f"blocked : {len(state['blocked'])}   failed: {len(state['failed'])}")
     out(f"pending : {len([h for h in handles if h not in state['blocked']])}")
     out(f"lastRun : {state.get('lastRun')}")
@@ -358,7 +358,7 @@ def cmd_block(args):
     state = load_state()
     handles = load_list()
     if not handles:
-        out("list is empty - run `python vn.py fetch-list` first")
+        out("list is empty - run `python vayne.py fetch-list` first")
         return 1
     return block_pending(cfg, state, handles, limit=args.limit, dry_run=args.dry_run)
 
@@ -420,9 +420,9 @@ def cmd_login(_args):
         from playwright.sync_api import sync_playwright
     except Exception:
         out("playwright is not installed. Either:")
-        out("  1) pip install playwright && playwright install chromium   then run `python vn.py login` again, or")
+        out("  1) pip install playwright && playwright install chromium   then run `python vayne.py login` again, or")
         out("  2) copy your x.com cookie header (DevTools -> Network -> any x.com request -> Request Headers -> cookie)")
-        out("     and run: python vn.py set-cookie \"<paste>\"")
+        out("     and run: python vayne.py set-cookie \"<paste>\"")
         return 1
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=False)
@@ -444,12 +444,12 @@ def cmd_login(_args):
     cfg = load_config()
     cfg["cookie"] = f"auth_token={auth}; ct0={ct0}"
     save_config(cfg)
-    out("cookie saved to vn.config.json")
+    out("cookie saved to vayne.config.json")
     return 0
 
 
 def main():
-    ap = argparse.ArgumentParser(prog="vn", description="VN — block the hardlabor list on X")
+    ap = argparse.ArgumentParser(prog="vayne", description="Vayne - block the hardlabor list on X")
     sub = ap.add_subparsers(dest="cmd")
 
     sub.add_parser("status")

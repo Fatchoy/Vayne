@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/vayne.jpg" alt="Vayne" width="560"></p>
 
-<h1 align="center">VN</h1>
+<h1 align="center">Vayne</h1>
 
 <p align="center"><b>把 hardlabor.ai/list（在押名单）里的 X 账号全部屏蔽 —— 给 Agent 用的 skill + 零依赖命令行。</b></p>
 
@@ -18,66 +18,66 @@
 
 - 抓 <https://hardlabor.ai/list> 的全量名单（2808 个 X 账号）
 - 在**你自己登录的 X 账号**上逐个屏蔽
-- 本地有状态账本 `vn.state.json`，所以重复运行只会处理**新增**的人
-- 时区、**清除时段**（window）、**循环时段**（recurrence）全部由用户在 `vn.config.json` 里设定
-- 只要 Python 3.9+ 标准库，**不需要 ego-lite、不需要 Playwright**（Playwright 只在可选的 `vn.py login` 里用）
+- 本地有状态账本 `vayne.state.json`，所以重复运行只会处理**新增**的人
+- 时区、**清除时段**（window）、**循环时段**（recurrence）全部由用户在 `vayne.config.json` 里设定
+- 只要 Python 3.9+ 标准库，**不需要 ego-lite、不需要 Playwright**（Playwright 只在可选的 `vayne.py login` 里用）
 
 ## 给 Agent 的操作说明
 
 ### 1) 放进 skill 目录
 
-把整个 `VN/` 文件夹复制到 agent 的 skills 目录，`SKILL.md` 是入口：
+把整个 `Vayne/` 文件夹复制到 agent 的 skills 目录，`SKILL.md` 是入口：
 
 | Agent | 放置位置 |
 |---|---|
-| Claude Code | `~/.claude/skills/vn/` |
-| Codex | `~/.codex/skills/vn/` |
-| Alma | `~/.config/alma/skills/vn/` |
+| Claude Code | `~/.claude/skills/vayne/` |
+| Codex | `~/.codex/skills/vayne/` |
+| Alma | `~/.config/alma/skills/vayne/` |
 | 其他 | 任何会读 `SKILL.md` 的 agent，指向这个文件夹即可 |
 
 ### 2) 初始化 + 抓名单
 
 ```bash
-cd <VN 文件夹>
-python vn.py init          # 生成 vn.config.json（可改）
-python vn.py fetch-list    # 抓 hardlabor.ai/list → vn.list.json
-python vn.py status        # 看配置、名单人数、已屏蔽数、下次运行时间
+cd <Vayne 文件夹>
+python vayne.py init          # 生成 vayne.config.json（可改）
+python vayne.py fetch-list    # 抓 hardlabor.ai/list → vayne.list.json
+python vayne.py status        # 看配置、名单人数、已屏蔽数、下次运行时间
 ```
 
-### 3) 给 VN 你的 X 登录态（cookie）
+### 3) 给 Vayne 你的 X 登录态（cookie）
 
-`vn.py` 直接调 X 的 `blocks/create.json` 接口，用**你自己的** X 会话 cookie（需要 `auth_token` 和 `ct0`）。三种给法，挑环境里有的那种：
+`vayne.py` 直接调 X 的 `blocks/create.json` 接口，用**你自己的** X 会话 cookie（需要 `auth_token` 和 `ct0`）。三种给法，挑环境里有的那种：
 
-1. **Playwright 辅助**（可选）：`pip install playwright && playwright install chromium`，然后 `python vn.py login`，弹出的浏览器里登录 X，cookie 自动写进 `vn.config.json`。
-2. **手动复制 cookie 头**：浏览器打开 x.com → F12 → Network → 点任意一个 x.com 请求 → Request Headers → 复制 `cookie` 整行 → `python vn.py set-cookie "<粘贴>"`。
-3. **Agent 的浏览器工具**：如果 agent 能读 cookie（比如 Playwright 的 `context.cookies("https://x.com")`），取出 `auth_token` 和 `ct0`，写进 `vn.config.json` 的 `cookie` 字段：`auth_token=...; ct0=...`。
+1. **Playwright 辅助**（可选）：`pip install playwright && playwright install chromium`，然后 `python vayne.py login`，弹出的浏览器里登录 X，cookie 自动写进 `vayne.config.json`。
+2. **手动复制 cookie 头**：浏览器打开 x.com → F12 → Network → 点任意一个 x.com 请求 → Request Headers → 复制 `cookie` 整行 → `python vayne.py set-cookie "<粘贴>"`。
+3. **Agent 的浏览器工具**：如果 agent 能读 cookie（比如 Playwright 的 `context.cookies("https://x.com")`），取出 `auth_token` 和 `ct0`，写进 `vayne.config.json` 的 `cookie` 字段：`auth_token=...; ct0=...`。
 
 > cookie 等于你的登录凭证，不要提交、不要回显给用户。
 
 ### 4) 开始屏蔽
 
 ```bash
-python vn.py block                 # 立刻屏蔽所有还没屏蔽的人
-python vn.py block --limit 20      # 只处理 20 个
-python vn.py block --dry-run       # 只演练，不真发请求
-python vn.py run                   # 定时入口：自己判断 时区/清除时段/循环时段 该不该动手
+python vayne.py block                 # 立刻屏蔽所有还没屏蔽的人
+python vayne.py block --limit 20      # 只处理 20 个
+python vayne.py block --dry-run       # 只演练，不真发请求
+python vayne.py run                   # 定时入口：自己判断 时区/清除时段/循环时段 该不该动手
 ```
 
 ### 5) 定时（循环时段）
 
-VN 不自带守护进程，**让任意调度器每隔一段时间调一次 `python vn.py run`** 就行；`run` 幂等，没到点会打印 `NOT_DUE` 直接退出。
+Vayne 不自带守护进程，**让任意调度器每隔一段时间调一次 `python vayne.py run`** 就行；`run` 幂等，没到点会打印 `NOT_DUE` 直接退出。
 
 ```bash
 # cron（每小时 tick 一次，run 自己判断该不该动手）
-15 * * * * cd /path/to/VN && python3 vn.py run >> vn.log 2>&1
+15 * * * * cd /path/to/Vayne && python3 vayne.py run >> vayne.log 2>&1
 
 # Windows 计划任务（每小时）
-schtasks /Create /SC HOURLY /TN VN /TR "python C:\path\to\VN\vn.py run"
+schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 ```
 
-用 agent 自带的定时任务（Alma cron / Claude Code scheduled task 等）也可以：让它定时执行 `python vn.py run`，输出是 `NOT_DUE` 或 `NO_NEW` 就回 `(no output)`，有 `DONE {...}` 再报告。
+用 agent 自带的定时任务（Alma cron / Claude Code scheduled task 等）也可以：让它定时执行 `python vayne.py run`，输出是 `NOT_DUE` 或 `NO_NEW` 就回 `(no output)`，有 `DONE {...}` 再报告。
 
-## 配置 `vn.config.json`
+## 配置 `vayne.config.json`
 
 | 字段 | 含义 | 例子 |
 |---|---|---|
@@ -89,19 +89,19 @@ schtasks /Create /SC HOURLY /TN VN /TR "python C:\path\to\VN\vn.py run"
 | `throttle_ms` | 每个请求之间的间隔（毫秒） | 默认 `350` |
 | `max_rate_wait_s` | 被限流时最长等多久（秒） | 默认 `960` |
 
-`vn.py run` 的判定：取 `recurrence` 最近一次该跑的时刻，如果 `lastRun` 之后已经过了这个时刻（或从没跑过）→ 到期；到期了但当前不在 `window` 里 → 跳过等下一个 tick。
+`vayne.py run` 的判定：取 `recurrence` 最近一次该跑的时刻，如果 `lastRun` 之后已经过了这个时刻（或从没跑过）→ 到期；到期了但当前不在 `window` 里 → 跳过等下一个 tick。
 
 ## 命令速查
 
 | 命令 | 作用 |
 |---|---|
-| `python vn.py status` | 配置 / 名单 / 状态 / 下次运行时间 |
-| `python vn.py init` | 生成默认 `vn.config.json` |
-| `python vn.py fetch-list` | 抓名单 → `vn.list.json` |
-| `python vn.py block [--limit N] [--dry-run]` | 立刻屏蔽待处理账号 |
-| `python vn.py run` | 定时入口（时区 + 清除时段 + 循环时段） |
-| `python vn.py login` | （可选，需 Playwright）开浏览器登录 X，自动保存 cookie |
-| `python vn.py set-cookie "<cookie 头>"` | 手动保存 cookie |
+| `python vayne.py status` | 配置 / 名单 / 状态 / 下次运行时间 |
+| `python vayne.py init` | 生成默认 `vayne.config.json` |
+| `python vayne.py fetch-list` | 抓名单 → `vayne.list.json` |
+| `python vayne.py block [--limit N] [--dry-run]` | 立刻屏蔽待处理账号 |
+| `python vayne.py run` | 定时入口（时区 + 清除时段 + 循环时段） |
+| `python vayne.py login` | （可选，需 Playwright）开浏览器登录 X，自动保存 cookie |
+| `python vayne.py set-cookie "<cookie 头>"` | 手动保存 cookie |
 
 ## 输出怎么读
 
@@ -118,12 +118,12 @@ schtasks /Create /SC HOURLY /TN VN /TR "python C:\path\to\VN\vn.py run"
 - 名单：抓 `hardlabor.ai/list?page=N`，每页 100 条，正则 `href="/a/<handle>"`。
 - 屏蔽：`POST https://x.com/i/api/1.1/blocks/create.json`，body `screen_name=<handle>`；请求头带 `authorization: Bearer <X 网页版公开 bearer>`、`x-csrf-token: <ct0>`、`cookie: auth_token=...; ct0=...`。
 - 200 成功；404 `{"code":50,"message":"User not found."}` = 账号已不存在（记 `failed` 跳过）；429 或 `x-rate-limit-remaining: 0` 时按 `x-rate-limit-reset` 等待。
-- 状态存 `vn.state.json`：`blocked` / `failed` / `lastRun`。
+- 状态存 `vayne.state.json`：`blocked` / `failed` / `lastRun`。
 
 ## 常见问题
 
 - **会不会重复屏蔽？** 不会，`blocked` 里的 handle 会跳过。
-- **别人用我的 cookie？** cookie 只存在本地 `vn.config.json`，该文件在 `.gitignore` 里。
+- **别人用我的 cookie？** cookie 只存在本地 `vayne.config.json`，该文件在 `.gitignore` 里。
 - **Windows 报时区找不到？** `pip install tzdata`，或者把 `timezone` 写成 `UTC+08:00`。
 - **限流了？** 脚本会自己等到 reset；也可以把 `throttle_ms` 调大。
 
