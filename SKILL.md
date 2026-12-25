@@ -72,6 +72,13 @@ Never print the cookie value back to the user.
 
 Pacing: each run blocks a random `batch` (10-30 by default) with random delays and rests, and stops at `daily_cap` per local day. When work remains it prints `BACKLOG N left` and the next tick continues. The script never calls a model, so a cron tick costs zero LLM tokens.
 
+### Self-start until done, self-stop when complete
+
+Whenever you register a scheduler for the user, also run `python vayne.py autostart on` (no admin needed). With it enabled:
+- If a reboot interrupts the run, Vayne resumes from `vayne.state.json` at next login even before `recurrence` is due.
+- When the list is fully processed (404 accounts excluded), `vayne.py run` removes its own autostart entry, prints `COMPLETE ... autostart disabled`, and stops.
+- Users can toggle it manually with `python vayne.py autostart off`.
+
 ### 3. Schedule the ticks
 
 Vayne does not install its own daemon. Point ANY scheduler at `python vayne.py run` (it is idempotent and cheap when not due):

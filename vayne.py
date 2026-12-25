@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import re
 import sys
@@ -410,6 +411,90 @@ def block_pending(cfg, state, handles, limit=None, dry_run=False, mode=None):
     return 0
 
 
+# ------------------------------------------------------------------ autostart
+
+AUTOSTART_NAME = "Vayne"
+
+
+def _launch_cmd():
+    script = str(Path(__file__).resolve())
+    if os.name == "nt":
+        pyw = Path(sys.executable).with_name("pythonw.exe")
+        exe = str(pyw) if pyw.exists() else sys.executable
+        return f'"{exe}" "{script}" run'
+    return f'"{sys.executable}" "{script}" run'
+
+
+def is_autostart_enabled() -> bool:
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+                winreg.QueryValueEx(k, AUTOSTART_NAME)
+                return True
+        elif sys.platform == "darwin":
+            return (Path.home() / "Library" / "LaunchAgents" / f"com.{AUTOSTART_NAME.lower()}.plist").exists()
+        else:
+            return (Path.home() / ".config" / "autostart" / f"{AUTOSTART_NAME.lower()}.desktop").exists()
+    except Exception:
+        return False
+    return False
+
+
+def set_autostart(enable: bool) -> bool:
+    """Register or remove OS login autostart. Returns True on success."""
+    cmd = _launch_cmd()
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run") as k:
+                if enable:
+                    winreg.SetValueEx(k, AUTOSTART_NAME, 0, winreg.REG_SZ, cmd)
+                else:
+                    try:
+                        winreg.DeleteValue(k, AUTOSTART_NAME)
+                    except FileNotFoundError:
+                        pass
+            return True
+        if sys.platform == "darwin":
+            pl = Path.home() / "Library" / "LaunchAgents" / f"com.{AUTOSTART_NAME.lower()}.plist"
+            if enable:
+                pl.parent.mkdir(parents=True, exist_ok=True)
+                plist = (
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                    '<plist version="1.0"><dict>\n'
+                    f'  <key>Label</key><string>com.{AUTOSTART_NAME.lower()}</string>\n'
+                    f'  <key>ProgramArguments</key><array><string>{sys.executable}</string><string>{Path(__file__).resolve()}</string><string>run</string></array>\n'
+                    '  <key>RunAtLoad</key><true/>\n'
+                    '</dict></plist>\n'
+                )
+                pl.write_text(plist, encoding="utf-8")
+            elif pl.exists():
+                pl.unlink()
+            return True
+        d = Path.home() / ".config" / "autostart" / f"{AUTOSTART_NAME.lower()}.desktop"
+        if enable:
+            d.parent.mkdir(parents=True, exist_ok=True)
+            d.write_text(f"[Desktop Entry]\nType=Application\nName=Vayne\nExec={cmd}\nX-GNOME-Autostart-enabled=true\n", encoding="utf-8")
+        elif d.exists():
+            d.unlink()
+        return True
+    except Exception as e:
+        out(f"!! failed to set autostart: {e}")
+        return False
+
+
+def _finish_if_complete(state, left_count):
+    """When the backlog is completely cleared, turn off autostart (self-stop)."""
+    if left_count == 0:
+        was = is_autostart_enabled()
+        if was:
+            set_autostart(False)
+        state["autostart"] = False
+        out(f"COMPLETE - all accounts processed; autostart {'disabled' if was else 'already off'}")
+
+
 # ------------------------------------------------------------------ commands
 
 def cmd_status(_args):
@@ -438,6 +523,7 @@ def cmd_status(_args):
     if pending_n > 0 and cap > 0:
         days = math.ceil(pending_n / cap)
         out(f"estimate: daily cap {cap}/day -> about {days} day(s) to clear {pending_n} pending")
+    out(f"autostart: {'ON (auto-starts at login until complete)' if is_autostart_enabled() else 'off'}")
     return 0
 
 
@@ -489,8 +575,18 @@ def cmd_run(_args):
     due_cycle = last is None or last < occ_utc
     backlog = bool(state.get("backlog"))
 
+    backlog = backlog or bool(state.get("backlog"))
     if not due_cycle and not backlog:
-        out(f"NOT_DUE next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')} ({cfg.get('timezone', 'auto')})")
+        handles_now = load_list()
+        mode_now = (cfg.get("mode") or "block").lower()
+        done_now = state.get("muted" if mode_now == "mute" else "blocked", {})
+        perm_failed = {h for h, v in state.get("failed", {}).items() if isinstance(v, dict) and v.get("status") == 404}
+        left_now = [h for h in handles_now if h not in done_now and h not in perm_failed]
+        if handles_now and not left_now:
+            _finish_if_complete(state, 0)
+            save_state(state)
+        else:
+            out(f"NOT_DUE next {next_occurrence(now, rec).strftime('%Y-%m-%d %H:%M')} ({cfg.get('timezone', 'auto')})")
         return 0
     if not in_window(now, cfg.get("window")):
         out(f"DUE but outside window {cfg.get('window')} - skip for now")
@@ -512,14 +608,25 @@ def cmd_run(_args):
     done_map = state.setdefault("muted" if mode == "mute" else "blocked", {})
     rc = block_pending(cfg, state, handles, mode=mode)
     if rc == 0:
-        left = [h for h in handles if h not in done_map]
+        perm_failed = {h for h, v in state.get("failed", {}).items() if isinstance(v, dict) and v.get("status") == 404}
+        left = [h for h in handles if h not in done_map and h not in perm_failed]
         if not left:
             state["lastRun"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             state["backlog"] = False
+            _finish_if_complete(state, 0)
             save_state(state)
         else:
             out(f"BACKLOG {len(left)} left - next tick continues")
     return rc
+
+
+def cmd_autostart(args):
+    enable = args.action == "on"
+    ok = set_autostart(enable)
+    state = load_state()
+    state["autostart"] = enable and ok
+    save_state(state)
+    out(f"autostart {'enabled' if (enable and ok) else ('disabled' if ok else 'FAILED')}")
 
 
 def cmd_set_mode(args):
@@ -594,6 +701,8 @@ def main():
     p_block.add_argument("--mode", choices=list(MODES), default=None, help="block (屏蔽) or mute (隐藏); defaults to config.mode")
     sub.add_parser("run")
     sub.add_parser("login")
+    p_as = sub.add_parser("autostart")
+    p_as.add_argument("action", choices=["on", "off"])
     p_sm = sub.add_parser("set-mode")
     p_sm.add_argument("mode", help="block or mute")
     p_sc = sub.add_parser("set-cookie")
@@ -602,7 +711,7 @@ def main():
     args = ap.parse_args()
     fn = {"status": cmd_status, "init": cmd_init, "fetch-list": cmd_fetch_list,
           "block": cmd_block, "run": cmd_run, "login": cmd_login,
-          "set-cookie": cmd_set_cookie, "set-mode": cmd_set_mode}.get(args.cmd)
+          "set-cookie": cmd_set_cookie, "set-mode": cmd_set_mode, "autostart": cmd_autostart}.get(args.cmd)
     if not fn:
         ap.print_help()
         return 0

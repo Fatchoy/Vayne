@@ -116,6 +116,21 @@ schtasks /Create /SC HOURLY /TN Vayne /TR "python C:\path\to\Vayne\vayne.py run"
 
 `vayne.py run` 的判定：取 `recurrence` 最近一次该跑的时刻，如果 `lastRun` 之后已经过了这个时刻（或从没跑过）→ 到期；到期了但当前不在 `window` 里 → 跳过等下一个 tick。
 
+## 自启与完成自停（unfinished -> auto-start, done -> self-stop）
+
+只要开启自启，脚本就会一直跟着任务走，**没做完就自动续，做完就自己关掉并注销自启**：
+
+```bash
+python vayne.py autostart on     # 开启开机自启（Windows 注册表 Run 键 / macOS LaunchAgent / Linux XDG autostart，无需管理员）
+python vayne.py autostart off    # 手动关闭自启
+python vayne.py status           # 查看 autostart: ON / off
+```
+
+- **未完成任务**：重启或重新登录系统后，自启项会自动执行 `python vayne.py run`，接着上次的 `vayne.state.json` 继续拉剩余的账号（即使还没到下个月的 `recurrence` 时间，有 backlog 也会继续）。
+- **完成任务**：当名单里没有未处理账号时（404 已注销的账号不算未完成），脚本会写入 `lastRun`、打印 `COMPLETE - all accounts processed; autostart disabled`，并**自动注销开机自启项、结束运行**。
+
+Agent 在帮用户挂定时任务时，应顺手执行一次 `python vayne.py autostart on`。
+
 ## 错峰：别让 X 把你当机器人
 
 一口气拉黑几千个账号，动作太密容易被 X 判定成机器人。`vayne.py` 默认就是慢速加随机的：

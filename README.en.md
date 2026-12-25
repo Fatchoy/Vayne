@@ -115,6 +115,21 @@ You can also use the agent's own scheduler (Alma cron, Claude Code scheduled tas
 
 `vayne.py run` logic: take the latest scheduled occurrence from `recurrence`; if `lastRun` is older than it (or never ran) → due; if due but now is outside `window` → skip until the next tick.
 
+## Self-start and self-stop on completion
+
+With autostart enabled, Vayne keeps working until the list is finished, **resuming after a reboot and removing itself when done**:
+
+```bash
+python vayne.py autostart on     # enable login autostart (Windows Run registry key / macOS LaunchAgent / Linux XDG autostart; no admin needed)
+python vayne.py autostart off    # disable autostart manually
+python vayne.py status           # shows autostart: ON / off
+```
+
+- **Unfinished**: after a reboot or re-login, autostart runs `python vayne.py run`, which resumes from `vayne.state.json` even if `recurrence` is not due yet, as long as `backlog` is still open.
+- **Complete**: once no unprocessed accounts remain (404 deleted accounts do not count), `run` writes `lastRun`, prints `COMPLETE - all accounts processed; autostart disabled`, **removes its own autostart entry and exits**.
+
+Agents setting up scheduled runs for a user should run `python vayne.py autostart on` as well.
+
 ## Pacing: don't look like a bot
 
 Blocking thousands of accounts in one burst gets your X account flagged as a bot. `vayne.py` is slow and irregular by default:
